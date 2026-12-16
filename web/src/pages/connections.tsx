@@ -22,8 +22,17 @@ export const connectionKinds = [
   { value: "mysql", label: "MySQL / MariaDB" },
   { value: "doris", label: "Apache Doris" },
   { value: "data_mcp", label: "数据查询服务" },
+  { value: "smtp", label: "SMTP 邮件" },
+  { value: "tcp", label: "TCP Socket" },
+  { value: "sftp", label: "SFTP" },
+  { value: "ftp", label: "FTP" },
+  { value: "kafka", label: "Kafka" },
+  { value: "rabbitmq", label: "RabbitMQ" },
+  { value: "rocketmq", label: "RocketMQ" },
+  { value: "mqtt", label: "MQTT" },
+  { value: "jms", label: "JMS" },
+  { value: "dubbo", label: "Dubbo（需插件）" },
   { value: "sap_rfc", label: "RFC / BAPI（需扩展模块）" },
-  { value: "sftp", label: "SFTP（暂未实现）" },
   { value: "oracle", label: "Oracle（需扩展驱动）" },
   { value: "mssql", label: "SQL Server（需扩展驱动）" },
 ];
@@ -41,6 +50,7 @@ export function ConnectionsPage({ onChanged }: { onChanged: () => void }) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [description, setDescription] = useState("");
+  const [optionsText, setOptionsText] = useState("{}");
   const [saving, setSaving] = useState(false);
   const [testingId, setTestingId] = useState<string | null>(null);
 
@@ -67,6 +77,7 @@ export function ConnectionsPage({ onChanged }: { onChanged: () => void }) {
     setUsername("");
     setPassword("");
     setDescription("");
+    setOptionsText("{}");
     setOpen(true);
   }
 
@@ -78,6 +89,7 @@ export function ConnectionsPage({ onChanged }: { onChanged: () => void }) {
     setUsername(c.username ?? "");
     setPassword("");
     setDescription(c.description ?? "");
+    setOptionsText(JSON.stringify(c.options ?? {}, null, 2));
     setOpen(true);
   }
 
@@ -91,18 +103,27 @@ export function ConnectionsPage({ onChanged }: { onChanged: () => void }) {
       toast.error("服务地址需包含协议前缀，例如 https://api.example.com 或 postgres://user@host:5432/db");
       return;
     }
+    let options: Record<string, unknown> = {};
+    try {
+      const parsed = JSON.parse(optionsText.trim() || "{}");
+      if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("必须是 JSON 对象");
+      options = parsed as Record<string, unknown>;
+    } catch (err) {
+      toast.error(`高级选项不是合法 JSON 对象：${err instanceof Error ? err.message : "解析失败"}`);
+      return;
+    }
     setSaving(true);
     try {
       if (editing) {
         await api(`/api/action/connections/${editing.id}`, {
           method: "PUT",
-          body: { name: name.trim(), kind, endpoint: endpoint.trim(), username: username.trim(), password: password || undefined, description: description.trim() },
+          body: { name: name.trim(), kind, endpoint: endpoint.trim(), username: username.trim(), password: password || undefined, description: description.trim(), options },
         });
         toast.success("连接已更新");
       } else {
         await api("/api/action/connections", {
           method: "POST",
-          body: { name: name.trim(), kind, endpoint: endpoint.trim(), username: username.trim(), password, description: description.trim() },
+          body: { name: name.trim(), kind, endpoint: endpoint.trim(), username: username.trim(), password, description: description.trim(), options },
         });
         toast.success("连接已创建");
       }
@@ -142,7 +163,7 @@ export function ConnectionsPage({ onChanged }: { onChanged: () => void }) {
     }
   }
 
-  const supported = items.filter((c) => ["http", "webhook", "soap", "im_bot", "postgres", "mysql", "doris", "data_mcp"].includes(c.kind)).length;
+  const supported = items.filter((c) => ["http", "webhook", "soap", "im_bot", "postgres", "mysql", "doris", "data_mcp", "smtp", "tcp", "sftp", "ftp", "kafka", "rabbitmq", "rocketmq", "mqtt", "jms"].includes(c.kind)).length;
 
   return (
     <PageContainer>
@@ -215,7 +236,7 @@ export function ConnectionsPage({ onChanged }: { onChanged: () => void }) {
           </div>
         )}
         <p className="mt-3 text-[11px] leading-relaxed text-muted-foreground">
-          HTTP / Webhook / SOAP / 通知连接与 PostgreSQL / MySQL / Doris 连接可用于已发布流程；RFC / SFTP 与未包含驱动的数据库类型可在草稿中保留，但发布时会被拒绝。
+          HTTP / Webhook / SOAP / 通知、数据库、SMTP、TCP、SFTP / FTP 与消息队列连接可用于已发布流程；Dubbo 需安装连接器插件，RFC / Oracle / SQL Server 需扩展驱动，未具备时发布校验会拒绝。
         </p>
       </SectionCard>
 
@@ -252,6 +273,9 @@ export function ConnectionsPage({ onChanged }: { onChanged: () => void }) {
             </div>
             <Field label="说明（可选）">
               <Textarea rows={2} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="用途、负责人或目标系统说明" />
+            </Field>
+            <Field label="高级选项（JSON 对象，可选）" hint='协议连接器选项，例如 SFTP 严格主机校验 {"strictHostKeyChecking":true}、Kafka 安全参数、JMS 的 jndi.* 配置等；不要在选项中填写密码。'>
+              <Textarea rows={3} className="font-mono text-[11px]" spellCheck={false} value={optionsText} onChange={(e) => setOptionsText(e.target.value)} placeholder="{}" />
             </Field>
           </div>
           <DialogFooter>

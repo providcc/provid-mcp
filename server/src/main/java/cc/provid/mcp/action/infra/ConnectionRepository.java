@@ -116,6 +116,11 @@ public class ConnectionRepository {
         if (body.get("password") != null && !String.valueOf(body.get("password")).isBlank()) {
             cfg.put("password", body.get("password"));
         }
+        if (body.get("options") instanceof Map<?, ?> opts) {
+            Map<String, Object> clean = new LinkedHashMap<>();
+            opts.forEach((k, v) -> clean.put(String.valueOf(k), v));
+            cfg.put("options", clean);
+        }
         String now = Instant.now().truncatedTo(ChronoUnit.SECONDS).toString();
         jdbc.update(
                 "UPDATE connections SET name=?, kind=?, endpoint=?, config_enc=?, description=?, updated_at=? WHERE id=?",
@@ -142,6 +147,7 @@ public class ConnectionRepository {
         m.put("description", c.description());
         m.put("username", c.config().get("username"));
         m.put("hasCredentials", c.config().get("password") != null && !String.valueOf(c.config().get("password")).isBlank());
+        m.put("options", c.config().getOrDefault("options", Map.of()));
         m.put("createdAt", c.createdAt());
         m.put("updatedAt", c.updatedAt());
         return m;

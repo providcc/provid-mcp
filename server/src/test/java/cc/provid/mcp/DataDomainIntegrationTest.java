@@ -264,4 +264,60 @@ class DataDomainIntegrationTest {
         assertTrue(result.path("isError").asBoolean());
         assertEquals("INSUFFICIENT_SCOPE", result.at("/structuredContent/error").asText());
     }
+
+    @Test
+    @Order(4)
+    void dataQueryFlowNodeInheritsSubjectGrantsAndRejectsConsole() throws Exception {
+        Resp created = call(admin, "POST", "/api/action/flows",
+                Map.of("name", "data lookup action", "template", "blank", "mcpEnabled", true,
+                        "riskTier", "safe_write"), null, "application/json", null);
+        assertEquals(200, created.status(), created.body());
+        String flowId = parse(created).path("id").asText();
+        var dsl = json.readTree("""
+                {
+                  "version":"1.0","name":"data lookup action","description":"受控查数动作",
+                  "exposure":{"mcp":{"enabled":true,"toolName":"lookup_orders_action","description":"受控查询订单",
+                    "riskTier":"safe_write","dryRunSupported":true,"idempotencyKeyExpr":"input.requestId","auth":"bearer"}},
+                  "nodes":[
+                    {"id":"entry","category":"trigger","kind":"mcp_action","label":"入口",
+                     "config":{"toolName":"lookup_orders_action","inputSchema":{"type":"object","required":["requestId"],
+                       "properties":{"requestId":{"type":"string"}}}}},
+                    {"id":"query","category":"connector","kind":"data_query","label":"受控数据查询",
+                     "config":{"serviceId":"pg","db":"demo","sql":"SELECT order_id, region, amount FROM demo.orders"}},
+                    {"id":"out","category":"transform","kind":"mapping","label":"输出",
+                     "config":{"mappings":{"topOrder":"{{steps.query.output.rows.0.order_id}}","amount":"{{steps.query.output.rows.0.amount}}"}}}
+                  ],
+                  "edges":[{"source":"entry","target":"query"},{"source":"query","target":"out"}]
+                }
+                """);
+        Resp put = call(admin, "PUT", "/api/action/flows/" + flowId,
+                Map.of("dsl", dsl, "status", "PUBLISHED"), null, "application/json", null);
+        assertEquals(200, put.status(), put.body());
+
+        Resp grant = call(admin, "PUT", "/api/subjects/alice",
+                Map.of("flows", List.of(Map.of("flowId", flowId, "preview", true, "execute", true)), "templates", List.of()),
+                null, "application/json", null);
+        assertEquals(200, grant.status(), grant.body());
+        Resp key = call(admin, "POST", "/api/keys", Map.of("name", "alice action key", "subject", "alice",
+                "scopes", List.of("mcp:read", "mcp:sql", "mcp:write")), null, "application/json", null);
+        String actionKey = parse(key).path("key").asText();
+
+        JsonNode result = tool(actionKey, "execute_action", Map.of(
+                "action", "lookup_orders_action",
+                "input", Map.of("requestId", "req-lookup-1"),
+                "idempotencyKey", "lookup-op-1"));
+        assertEquals("SUCCESS", result.path("status").asText(), result.toString());
+        String executionId = result.path("executionId").asText();
+        JsonNode execution = parse(call(admin, "GET", "/api/action/executions/" + executionId, null, null, null, null));
+        assertEquals("ORD-1", execution.path("output").path("topOrder").asText(), execution.toString());
+        assertEquals(12.5, execution.path("output").path("amount").asDouble(), 0.0001);
+        assertEquals(1, execution.at("/steps/1/output/rows").size());
+
+        Resp console = call(admin, "POST", "/api/action/flows/" + flowId + "/run",
+                Map.of("dryRun", false, "input", Map.of("requestId", "req-console"),
+                        "idempotencyKey", "console-lookup-1"), null, "application/json", null);
+        assertEquals(200, console.status(), console.body());
+        assertEquals("FAILED", parse(console).path("status").asText());
+        assertTrue(parse(console).path("error").asText().contains("业务主体密钥"));
+    }
 }

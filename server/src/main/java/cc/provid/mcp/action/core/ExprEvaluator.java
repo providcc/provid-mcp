@@ -16,7 +16,7 @@ import java.util.regex.Pattern;
  * literals, == != >= <= > < && || ! + ( ) and string concatenation.
  */
 public final class ExprEvaluator {
-    private static final Pattern TEMPLATE = Pattern.compile("\\{\\{\\s*(.*?)\\s*}}");
+    private static final Pattern TEMPLATE = Pattern.compile("\\{\\{\\s*([^{}]*?)\\s*}}");
 
     private ExprEvaluator() {}
 

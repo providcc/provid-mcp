@@ -14,6 +14,7 @@ const statusFilters = [
   { value: "all", label: "全部" },
   { value: "SUCCESS", label: "成功" },
   { value: "WAITING_APPROVAL", label: "待审批" },
+  { value: "WAITING_CALLBACK", label: "待回调" },
   { value: "FAILED", label: "失败" },
   { value: "RECONCILE", label: "待核对" },
 ];
@@ -193,6 +194,14 @@ export function ExecutionsPage() {
                     <AlertTriangle className="mt-0.5 size-4 shrink-0" />
                     <div>
                       写入结果待核对。请按幂等键、节点记录与下游凭证核对业务结果，禁止直接重放正式写入。
+                    </div>
+                  </div>
+                ) : null}
+                {detail.status === "WAITING_CALLBACK" ? (
+                  <div role="status" className="flex items-start gap-2 rounded-md border border-[var(--warning)]/30 bg-[var(--warning-soft)]/40 px-3 py-2.5 text-xs text-[var(--warning)]">
+                    <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+                    <div>
+                      执行已挂起等待外部回调。回调令牌仅在发起运行时的一次性回执中展示；过期或伪造令牌会被拒绝。
                     </div>
                   </div>
                 ) : null}

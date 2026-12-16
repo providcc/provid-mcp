@@ -8,13 +8,15 @@
 |---|---|---|
 | 前端类型检查与生产构建 | `pnpm --dir web build`（含 `tsc --noEmit` 与 `vite build`） | 通过，产出 `dist/index.html`、静态资源与 `THIRD-PARTY.txt` |
 | 前端第三方声明检查 | `python3 deploy/notices.py` | 通过，`web/dist/THIRD-PARTY.txt` 76,867 字节 |
-| 后端测试与打包 | `mvn -B -f server/pom.xml clean verify` | 25 项测试通过，0 失败，0 跳过 |
-| JVM 依赖清单 | `python3 deploy/notices.py server/target/provid-mcp-0.1.0.jar <out.json>` | 58 个嵌套 JAR 完成清单输出，JAR 内嵌 `static/index.html` 与 `static/THIRD-PARTY.txt` |
+| 后端测试与打包 | `mvn -B -f server/pom.xml clean verify` | 36 项测试通过，0 失败，0 跳过 |
+| JVM 依赖清单 | `python3 deploy/notices.py server/target/provid-mcp-0.1.0.jar <out.json>` | 161 个嵌套 JAR 完成清单输出，JAR 内嵌 `static/index.html` 与 `static/THIRD-PARTY.txt` |
 
 测试类覆盖：
 
 - `UnifiedIntegrationTest`（5）：平台健康检查与工具目录（16 个工具、7/5/4 域名分布）、管理员/审计员登录与权限、用户创建/停用；流程发布校验、主体授权、个人密钥 Scope 交集、策略校验与发布、预览与密钥吊销；动作审批恢复、幂等回放、修改输入冲突保护、只读 Scope 阻断、未授权主体拒绝；MCP 文件导入 CSV/XLS/XLSX 预览与提交、确认参数、预览归属隔离；OAuth Discovery、授权码 PKCE、无效 code/verifier、刷新令牌轮换、旧刷新令牌重放整组撤销、只读授权无法写入、范围超出个人密钥拒绝、撤销；统一审计与附件主机安全检查。
-- `DataDomainIntegrationTest`（3）：通过统一控制台会话配置数据源、数仓主体、数据集发布与业务主体绑定；统一 Caller 调用 `search_datasets`、`describe_dataset`、`run_select`、`query_metrics`；单行完整查询签发 `sourceRequestId` 并写入 SQLite `query_receipts`，重新构造 `Queries` 实例验证无内存状态仍能核验通过，错误主体/字段值/区域均拒绝；只有 `mcp:read` 的密钥调用 `run_select` 返回 `INSUFFICIENT_SCOPE`。
+- `DataDomainIntegrationTest`（4）：通过统一控制台会话配置数据源、数仓主体、数据集发布与业务主体绑定；统一 Caller 调用 `search_datasets`、`describe_dataset`、`run_select`、`query_metrics`；单行完整查询签发 `sourceRequestId` 并写入 SQLite `query_receipts`，重新构造 `Queries` 实例验证无内存状态仍能核验通过，错误主体/字段值/区域均拒绝；只有 `mcp:read` 的密钥调用 `run_select` 返回 `INSUFFICIENT_SCOPE`；`data_query` 流程节点在业务主体密钥下经统一数据域查询成功，控制台管理员调用被拒绝。
+- `NodeEngineTest`（5）：声明式转换/过滤/字段值映射/合并/拆分/模板/裁剪/返回数据、执行内变量（含 increment）、草稿 `mock_response`/`debug_log` 运行；审批恢复重建变量；节点目录与拒绝节点（gateway/共享变量/脚本类）、写入 SQL 拒绝 SELECT、数据查询模板拒绝、表名非法、异步超时校验；`delay` 有界等待与预演跳过睡眠。
+- `NodeFeatureIntegrationTest`（5）：节点目录接口与 `debugOnly`/插件可用性/发布拒绝；异步队列/回调 `WAITING_CALLBACK` 持久化、一次性回调恢复、重复使用 409、伪造 404、等待列表不泄漏令牌；`sub_process` 同步调用、自调用环拒绝、含审批子流程拒绝、子流程重新发布后父审批 `PLAN_CHANGED`；TCP 回显与 HTTP 文件上传/下载；SQLite 夹具上的 `jdbc_write` 单行/批量、`sql_execute` 参数化更新与 SELECT 拒绝。
 - `SeriesPolicyTest`（2）：作用域编译、超过 50 个候选表时的可见目录计数、隐藏列不命中搜索。
 - `DorisDialectTest`（3）：MySQL URL 内网/公网差异、方言能力矩阵、Doris 原生行级隔离与负向探针校验。
 - `MysqlDialectTest`（3）：受限视图行隔离、兼容模式强制注入与宽表列授权校验。
@@ -38,14 +40,17 @@
 - 登录页加载、错误/正确密码登录后进入工作台；
 - 遍历路由：工作台、MCP 接入指南、主体与权限、个人密钥、用户与目录、数据源管理、目录与指标、血缘图谱、访问策略、流程管理、下游连接、审批中心、执行记录、文件导入、审计日志、系统设置，全部渲染成功；
 - 通过 shadcn 弹窗新建业务主体并刷新列表；
-- 通过弹窗新建流程并进入横向流程编辑器，打开节点库添加节点，保存草稿成功并显示草稿状态；
+- 通过弹窗新建流程并进入横向流程编辑器，验证节点库默认展开（49 项，`dubbo` 显示需插件且不可拖拽，`mock_response` 标记草稿），拖拽节点到画布空白处按目录默认配置创建节点，拖拽节点到已有连线插入并自动生成上游→新节点→新节点→下游两条连线且保留分支标签；点击节点库不添加节点；保存草稿后接口回读 DSL 验证节点/连线/配置且不包含视图元数据；执行记录页显示「待回调」筛选；
 - 移动视口打开抽屉导航，显示分组菜单；
 - 页面 `pageerror` 与控制台 `error` 收集结果为 0。
+
+节点体系扩展的逐项映射、拒绝清单、插件 SPI 与拖拽交互说明见 [docs/NODE-PLAN.md](NODE-PLAN.md)。
 
 ## 4. 本轮未验证项
 
 - 本机 Docker daemon 未启动：未执行 `docker build`、镜像启动与 `docker compose` 启动验证；`Dockerfile`、`Dockerfile.runtime`、`compose.yaml` 已按可构建结构提供。
-- 未启动真实 PostgreSQL、MySQL 8.4 或 Doris 实例：数据查询域本轮以方言/计划单元测试与模拟 `WarehouseAdapter` 集成测试验证，未实库探测/绑定/查询/血缘、未实库写入与补偿。
+- 未启动真实 PostgreSQL、MySQL 8.4 或 Doris 实例：数据查询域本轮以方言/计划单元测试与模拟 `WarehouseAdapter` 集成测试验证，未实库探测/绑定/查询/血缘、未实库写入与补偿；`jdbc_write`/`sql_execute` 使用本机 SQLite 夹具验证。
+- 未连接真实 Kafka、RabbitMQ、RocketMQ、MQTT、JMS、SMTP、SFTP、FTP 服务端，相关节点通过编译、策略校验与本地模拟/端口测试验证；Dubbo 插件 SPI 未安装真实插件联调。
 - 未连接真实企业微信/飞书/钉钉通讯录组织。
 - 未在公网 HTTPS 环境验证真实 ChatGPT 远程 OAuth 授权与签名附件临时地址下载。
 - 本地验收不依赖远程 CI；推送后由仓库 GitHub Actions 独立执行前端构建与 Maven 测试。

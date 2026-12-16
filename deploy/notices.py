@@ -23,6 +23,19 @@ def java_license(pom: Path) -> str:
     return java_license(repo / group.replace(".", "/") / name / version / f"{name}-{version}.pom")
 
 
+def resolve_pom(jar: Path) -> Path:
+    pom = jar.with_suffix(".pom")
+    if pom.exists():
+        return pom
+    # Classifier artifacts (e.g. netty-*-osx-aarch_64.jar) share the base artifact POM.
+    version_dir = jar.parent
+    artifact_dir = version_dir.parent
+    base = version_dir / f"{artifact_dir.name}-{version_dir.name}.pom"
+    if base.exists():
+        return base
+    return pom
+
+
 def inventory(jar: Path, destination: Path) -> None:
     rows = []
     cache = {p.name: p for p in repo.rglob("*.jar")}
@@ -40,7 +53,7 @@ def inventory(jar: Path, destination: Path) -> None:
                     raise ValueError("Artifact not found in local Maven repository: " + name)
                 if data != local.read_bytes():
                     raise ValueError("Artifact hash mismatch: " + name)
-                license_name = java_license(local.with_suffix(".pom"))
+                license_name = java_license(resolve_pom(local))
             with ZipFile(io.BytesIO(data)) as nested:
                 notices = [n for n in nested.namelist()
                            if Path(n).name.upper().startswith(("LICENSE", "NOTICE", "COPYING"))]

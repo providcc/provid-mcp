@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent } from "react";
 import {
   Background,
   BackgroundVariant,
@@ -15,12 +15,13 @@ import {
   ArrowLeft,
   Braces,
   FlaskConical,
+  GripVertical,
   LayoutPanelLeft,
   Loader2,
+  LockKeyhole,
   Network,
   PanelRight,
   Play,
-  Plus,
   Save,
   Trash2,
   Workflow,
@@ -34,20 +35,22 @@ import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { studioNodeTypes } from "@/components/flow-node-card";
+import { nodeIcon, studioNodeTypes } from "@/components/flow-node-card";
 import { api } from "@/lib/api";
-import { formatDuration } from "@/lib/format";
+import { formatDate, formatDuration } from "@/lib/format";
 import { useRouter } from "@/lib/router";
 import {
   CARD_HEIGHT,
+  CARD_WIDTH,
   EDGE_MARKER,
   EDGE_STYLE,
-  KIND_META,
-  PALETTE_GROUPS,
   RISK_OPTIONS,
+  TERMINAL_HEIGHT,
+  TERMINAL_WIDTH,
   appendPosition,
   arrange,
   canvasGraph,
+  findEdgeNearPoint,
   makeNode,
   sampleInputFromSchema,
   toDsl,
@@ -58,7 +61,27 @@ import {
   type StudioEdge,
   type StudioNode,
 } from "@/lib/flow-layout";
-import type { ConnectionRecord, ExecutionRecord, FlowDsl, FlowRecord, RiskTier } from "@/types";
+import type {
+  ConnectionRecord,
+  ExecutionRecord,
+  FlowDsl,
+  FlowRecord,
+  NodeCatalog,
+  NodeCatalogItem,
+  RiskTier,
+} from "@/types";
+
+const NODE_DRAG_TYPE = "application/x-provid-node-kind";
+const EDGE_DROP_THRESHOLD = 32;
+const ERROR_EDGE_LABEL = /(异常|失败|补偿|error|fail)/i;
+const CATEGORY_TITLES: Record<string, string> = {
+  trigger: "入口触发",
+  connector: "系统连接",
+  transform: "映射与转换",
+  control: "控制与异步",
+  reliability: "可靠性与补偿",
+};
+const CATEGORY_ORDER = ["trigger", "connector", "transform", "control", "reliability"];
 
 const edgeDefaults = {
   type: "smoothstep",
@@ -68,25 +91,6 @@ const edgeDefaults = {
   labelBgStyle: { fill: "var(--canvas-bg)" },
   labelBgPadding: [5, 2] as [number, number],
   labelBgBorderRadius: 4,
-};
-
-const KIND_HINTS: Record<string, string> = {
-  mcp_action: "inputSchema 定义 MCP 输入契约；toolName 通常由流程发布设置中的工具名决定。",
-  webhook: "inputSchema 定义输入结构，可作为入口预留。",
-  schedule: "配置 cron 与 timezone。",
-  http: "配置 connectionId 或静态 url、method、path、bodyJson；支持 {{input.x}} 模板。",
-  soap: "配置 connectionId、operation 与可选 envelopeTemplate。",
-  postgres: "配置 connectionId、sql 与 expectedRows（默认 1 行）。SQL 使用 {{input.x}} 参数占位并由绑定参数执行。",
-  mysql: "配置 connectionId、sql 与 expectedRows（默认 1 行）。SQL 使用 {{input.x}} 参数占位并由绑定参数执行。",
-  doris: "配置 connectionId、table、batchSize 与 sql。",
-  im_bot: "配置 connectionId 与 message 消息模板。",
-  mapping: "配置 mappings：目标字段 → 模板字符串，例如 {\"targetId\":\"{{input.targetId}}\"}。",
-  xml_json: "配置 mode（json_to_xml / xml_to_json）与 rootTag。",
-  schema_validate: "配置 schema JSON Schema，用于校验上游输出。",
-  script: "配置受限表达式 expression，无副作用。",
-  switch: "配置 expression、trueLabel、falseLabel；两条出边标签需与分支标签一致。",
-  approval: "配置 message 审批说明与 timeoutSec；高风险流程所有写入路径都必须先经过审批节点。",
-  compensate: "配置实际逆向写入（connectionId + method/path/bodyJson 或 sql）或 note；仅备注的补偿节点禁止发布。",
 };
 
 function parseObject(text: string): { ok: true; value: Record<string, unknown> | undefined } | { ok: false } {
@@ -104,6 +108,7 @@ export function StudioPage({ flowId, onChanged }: { flowId?: string; onChanged: 
   const { navigate } = useRouter();
   const [flow, setFlow] = useState<FlowRecord | null>(null);
   const [connections, setConnections] = useState<ConnectionRecord[]>([]);
+  const [catalog, setCatalog] = useState<NodeCatalog | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
@@ -116,13 +121,15 @@ export function StudioPage({ flowId, onChanged }: { flowId?: string; onChanged: 
     let alive = true;
     void (async () => {
       try {
-        const [f, c] = await Promise.all([
+        const [f, c, cat] = await Promise.all([
           api<FlowRecord>(`/api/action/flows/${encodeURIComponent(flowId)}`),
           api<ConnectionRecord[]>("/api/action/connections").catch(() => [] as ConnectionRecord[]),
+          api<NodeCatalog>("/api/action/node-catalog"),
         ]);
         if (!alive) return;
         setFlow(f);
         setConnections(c);
+        setCatalog(cat);
       } catch (err) {
         if (alive) setError(err instanceof Error ? err.message : "加载流程失败");
       } finally {
@@ -135,7 +142,7 @@ export function StudioPage({ flowId, onChanged }: { flowId?: string; onChanged: 
   }, [flowId]);
 
   if (loading) return <PageContainer><LoadingBlock label="正在加载流程编辑器…" /></PageContainer>;
-  if (error || !flow) {
+  if (error || !flow || !catalog) {
     return (
       <PageContainer>
         <EmptyState
@@ -147,28 +154,30 @@ export function StudioPage({ flowId, onChanged }: { flowId?: string; onChanged: 
       </PageContainer>
     );
   }
-  return <StudioWorkspace key={flow.id} flow={flow} connections={connections} onFlowUpdated={setFlow} onChanged={onChanged} />;
+  return <StudioWorkspace key={flow.id} flow={flow} connections={connections} catalog={catalog} onFlowUpdated={setFlow} onChanged={onChanged} />;
 }
 
 function StudioWorkspace({
   flow,
   connections,
+  catalog,
   onFlowUpdated,
   onChanged,
 }: {
   flow: FlowRecord;
   connections: ConnectionRecord[];
+  catalog: NodeCatalog;
   onFlowUpdated: (flow: FlowRecord) => void;
   onChanged: () => void;
 }) {
   const initial = useMemo(() => ({
-    nodes: toStudioNodes(flow.dsl),
+    nodes: toStudioNodes(flow.dsl, catalog),
     edges: toStudioEdges(flow.dsl),
-  }), [flow.dsl]);
+  }), [flow.dsl, catalog]);
   const [nodes, setNodes, onNodesChange] = useNodesState<StudioNode>(initial.nodes);
   const [edges, setEdges, onEdgesChange] = useEdgesState<StudioEdge>(initial.edges);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(true);
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [inspectorTab, setInspectorTab] = useState("node");
   const [dirty, setDirty] = useState(false);
@@ -178,6 +187,8 @@ function StudioWorkspace({
   const [runInputText, setRunInputText] = useState(() => JSON.stringify(sampleInputFromSchema(flow.dsl), null, 2));
   const [configText, setConfigText] = useState("");
   const [configError, setConfigError] = useState("");
+  const [draggingKind, setDraggingKind] = useState<string | null>(null);
+  const [dropHover, setDropHover] = useState(false);
   const [dataSourceText, setDataSourceText] = useState(() =>
     flow.dsl.dataSource ? JSON.stringify(flow.dsl.dataSource, null, 2) : "",
   );
@@ -193,6 +204,28 @@ function StudioWorkspace({
   const display = useMemo(() => canvasGraph(nodes, edges), [nodes, edges]);
   const selectedNode = useMemo(() => nodes.find((n) => n.id === selectedId) ?? null, [nodes, selectedId]);
   const connectionName = useMemo(() => new Map(connections.map((c) => [c.id, c.name])), [connections]);
+  const catalogByKind = useMemo(() => new Map(catalog.nodes.map((n) => [n.kind, n])), [catalog]);
+  const selectedItem = selectedNode ? catalogByKind.get(selectedNode.data.kind) : undefined;
+  const paletteGroups = useMemo(() => {
+    const ordered = catalog.categories?.length ? catalog.categories : CATEGORY_ORDER;
+    const groups = ordered
+      .map((category) => ({
+        key: category,
+        title: CATEGORY_TITLES[category] ?? category,
+        items: catalog.nodes.filter((n) => n.category === category),
+      }))
+      .filter((g) => g.items.length > 0);
+    const covered = new Set(ordered);
+    const rest = catalog.nodes.filter((n) => !covered.has(String(n.category)));
+    if (rest.length) groups.push({ key: "other", title: "其他", items: rest });
+    return groups;
+  }, [catalog]);
+  const schemaEntries = useMemo(() => {
+    const props = selectedItem?.configSchema?.properties ?? {};
+    return Object.entries(props).filter(([, def]) =>
+      ["string", "number", "integer", "boolean"].includes(String(def.type ?? "string")),
+    );
+  }, [selectedItem]);
 
   useEffect(() => {
     if (!selectedNode) {
@@ -247,17 +280,87 @@ function StudioWorkspace({
     }
   };
 
-  const addNode = (kind: string, label: string, category: NodeCategory) => {
-    const pos = appendPosition(nodes, selectedNode);
-    const node = makeNode(kind, label, category, pos.x, pos.y);
+  const updateConfigField = (key: string, value: unknown) => {
+    if (!selectedNode) return;
+    const next = { ...(selectedNode.data.config ?? {}) };
+    if (value === undefined) delete next[key];
+    else next[key] = value;
+    updateNode(selectedNode.id, { config: next });
+    setConfigText(JSON.stringify(next, null, 2));
+    setConfigError("");
+  };
+
+  const onCanvasDragOver = useCallback((e: ReactDragEvent<HTMLDivElement>) => {
+    if (!Array.from(e.dataTransfer.types).includes(NODE_DRAG_TYPE)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "copy";
+    setDropHover(true);
+  }, []);
+
+  const onCanvasDragLeave = useCallback((e: ReactDragEvent<HTMLDivElement>) => {
+    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropHover(false);
+  }, []);
+
+  const onCanvasDrop = useCallback((e: ReactDragEvent<HTMLDivElement>) => {
+    const kind = e.dataTransfer.getData(NODE_DRAG_TYPE) || e.dataTransfer.getData("text/plain");
+    const item = catalogByKind.get(kind);
+    setDropHover(false);
+    setDraggingKind(null);
+    if (!item) return;
+    e.preventDefault();
+    if (!item.available) {
+      toast.error("该节点依赖连接器插件，当前未安装，无法使用");
+      return;
+    }
+    const category = (item.category ?? "transform") as NodeCategory;
+    const width = category === "trigger" ? TERMINAL_WIDTH : CARD_WIDTH;
+    const height = category === "trigger" ? TERMINAL_HEIGHT : CARD_HEIGHT;
+    let point: { x: number; y: number };
+    if (rfRef.current) {
+      point = rfRef.current.screenToFlowPosition({ x: e.clientX, y: e.clientY });
+    } else {
+      point = appendPosition(nodes, selectedNode);
+    }
+    const node = makeNode(item, point.x - width / 2, point.y - height / 2);
+    const canInline = category !== "trigger" && item.kind !== "compensate";
+    const hit = canInline ? findEdgeNearPoint(nodes, edges, point, EDGE_DROP_THRESHOLD) : null;
+    let inserted = false;
+    let nextEdges: StudioEdge[] | null = null;
+    if (hit) {
+      const original = hit.edge;
+      const targetNode = nodes.find((n) => n.id === original.target);
+      const label = typeof original.label === "string" ? original.label : "";
+      const splittable = targetNode && targetNode.data.kind !== "compensate" && !ERROR_EDGE_LABEL.test(label);
+      if (splittable) {
+        const first: StudioEdge = {
+          id: `e_${crypto.randomUUID().slice(0, 8)}`,
+          type: "smoothstep",
+          source: original.source,
+          target: node.id,
+          ...(label ? { label } : {}),
+          markerEnd: EDGE_MARKER,
+          style: EDGE_STYLE,
+        };
+        const second: StudioEdge = {
+          id: `e_${crypto.randomUUID().slice(0, 8)}`,
+          type: "smoothstep",
+          source: node.id,
+          target: original.target,
+          markerEnd: EDGE_MARKER,
+          style: EDGE_STYLE,
+        };
+        nextEdges = [...edges.filter((edge) => edge.id !== original.id), first, second];
+        inserted = true;
+      }
+    }
     setNodes((prev) => [...prev, node]);
+    if (nextEdges) setEdges(nextEdges);
     setSelectedId(node.id);
     setInspectorOpen(true);
     setInspectorTab("node");
-    setPaletteOpen(false);
     setDirty(true);
-    window.setTimeout(fit, 30);
-  };
+    if (inserted) toast.success(`已将「${item.title}」插入连线并连接两端`);
+  }, [catalogByKind, edges, nodes, selectedNode, setEdges, setNodes]);
 
   const deleteNode = () => {
     if (!selectedNode) return;
@@ -360,6 +463,8 @@ function StudioWorkspace({
         toast.success(dryRun ? (res.approvalRequired ? "预演完成：正式执行需人工审批" : "预演通过") : "流程执行成功");
       } else if (res.status === "WAITING_APPROVAL") {
         toast.info(`已挂起等待人工审批，审批单 ${res.approvalId ?? ""}`);
+      } else if (res.status === "WAITING_CALLBACK") {
+        toast.info("已挂起等待外部回调，回调令牌仅展示一次");
       } else {
         toast.error(`执行结果：${res.status}${res.error ? " · " + res.error : ""}`);
       }
@@ -404,35 +509,78 @@ function StudioWorkspace({
       </div>
       <div className="relative flex min-h-0 flex-1">
         {paletteOpen ? (
-          <aside className="absolute inset-y-0 left-0 z-20 flex w-52 flex-col border-r border-border bg-card shadow-xl lg:static lg:shadow-none">
+          <aside className="absolute inset-y-0 left-0 z-20 flex w-60 flex-col border-r border-border bg-card shadow-xl lg:static lg:shadow-none">
             <div className="flex h-10 items-center justify-between border-b border-border px-3">
-              <span className="text-xs font-semibold">节点库</span>
+              <span className="text-xs font-semibold">节点库 <span className="ml-1 font-normal text-muted-foreground">{catalog.nodes.length}</span></span>
               <button type="button" className="rounded p-1 text-muted-foreground hover:bg-secondary" onClick={() => setPaletteOpen(false)} aria-label="关闭节点库">
                 <X className="size-3.5" />
               </button>
             </div>
             <div className="flex-1 space-y-3 overflow-y-auto p-2.5">
-              {PALETTE_GROUPS.map((group) => (
-                <div key={group.title}>
+              {paletteGroups.map((group) => (
+                <div key={group.key}>
                   <div className="mb-1 px-1 text-[10px] font-medium text-muted-foreground">{group.title}</div>
                   <div className="space-y-1">
-                    {group.kinds.map((item) => (
-                      <button key={item.kind} type="button" onClick={() => addNode(item.kind, item.label, item.category)}
-                        className="flex w-full items-center gap-2 rounded-md border border-border bg-card px-2 py-1.5 text-left text-[11px] transition-colors hover:border-primary/40 hover:bg-primary/5">
-                        <Plus className="size-3 text-primary" />
-                        <span className="truncate">{item.label}</span>
-                      </button>
-                    ))}
+                    {group.items.map((item) => {
+                      const Icon = nodeIcon(item.icon, item.kind);
+                      const blocked = !item.available;
+                      return (
+                        <div
+                          key={item.kind}
+                          data-node-kind={item.kind}
+                          draggable={!blocked}
+                          onDragStart={(e) => {
+                            if (blocked) {
+                              e.preventDefault();
+                              return;
+                            }
+                            e.dataTransfer.setData(NODE_DRAG_TYPE, item.kind);
+                            e.dataTransfer.setData("text/plain", item.kind);
+                            e.dataTransfer.effectAllowed = "copy";
+                            setDraggingKind(item.kind);
+                          }}
+                          onDragEnd={() => {
+                            setDraggingKind(null);
+                            setDropHover(false);
+                          }}
+                          title={[item.description, ...(item.hints ?? [])].filter(Boolean).join("\n")}
+                          aria-disabled={blocked}
+                          className={`group flex select-none items-center gap-1.5 rounded-md border px-2 py-1.5 text-[11px] transition-colors ${
+                            blocked
+                              ? "cursor-not-allowed border-border bg-muted/30 text-muted-foreground/70"
+                              : "cursor-grab border-border bg-card hover:border-primary/40 hover:bg-primary/5 active:cursor-grabbing"
+                          } ${draggingKind === item.kind ? "border-primary/50 bg-primary/10" : ""}`}
+                        >
+                          <Icon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                          <span className="min-w-0 flex-1 truncate">{item.title}</span>
+                          {item.debugOnly ? (
+                            <span title="仅草稿/预演可用，发布时拒绝" className="shrink-0 rounded border border-[var(--warning)]/30 bg-[var(--warning-soft)] px-1 text-[9px] leading-4 text-[var(--warning)]">草稿</span>
+                          ) : null}
+                          {blocked ? (
+                            <span title="需要安装连接器插件" className="flex shrink-0 items-center gap-0.5 text-[9px]"><LockKeyhole className="size-2.5" />需插件</span>
+                          ) : (
+                            <GripVertical className="size-3 shrink-0 text-muted-foreground/40 group-hover:text-muted-foreground" aria-hidden="true" />
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
               ))}
             </div>
             <div className="border-t border-border px-3 py-2 text-[10px] leading-relaxed text-muted-foreground">
-              点击添加节点；从节点右侧连接点拖拽到目标节点左侧可建立连线。连线标签用于条件分支与错误补偿。
+              拖拽节点到画布空白处添加；拖到已有连线上会插入并自动连接两端。从节点右侧连接点拖到目标节点可建立连线。
             </div>
           </aside>
         ) : null}
-        <div className="relative min-w-0 flex-1" style={{ background: "var(--canvas-bg)" }}>
+        <div
+          data-flow-canvas
+          className={`relative min-w-0 flex-1 ${dropHover ? "ring-2 ring-inset ring-primary/40" : ""}`}
+          style={{ background: "var(--canvas-bg)" }}
+          onDragOver={onCanvasDragOver}
+          onDragLeave={onCanvasDragLeave}
+          onDrop={onCanvasDrop}
+        >
           <ReactFlow
             nodes={display.nodes}
             edges={display.edges}
@@ -458,7 +606,12 @@ function StudioWorkspace({
           </ReactFlow>
           {!nodes.length ? (
             <div className="pointer-events-none absolute inset-0 flex items-center justify-center text-xs text-muted-foreground">
-              从节点库添加节点开始编排
+              从左侧节点库拖拽节点到画布开始编排
+            </div>
+          ) : null}
+          {draggingKind ? (
+            <div className="pointer-events-none absolute right-3 top-3 rounded-md border border-primary/30 bg-card/95 px-2 py-1 text-[10px] text-muted-foreground shadow-sm backdrop-blur">
+              拖到画布空白处添加；拖到连线上插入并连接两端
             </div>
           ) : null}
           {flow.dsl.dataSource ? (
@@ -489,16 +642,35 @@ function StudioWorkspace({
                     </div>
                   ) : (
                     <div className="space-y-3">
-                      <div className="flex items-start justify-between gap-2 rounded-md border border-border bg-muted/25 px-2.5 py-2">
-                        <div className="min-w-0">
-                          <div className="truncate text-xs font-medium">{selectedNode.data.label}</div>
-                          <div className="mt-0.5 font-mono text-[10px] text-muted-foreground">
-                            {KIND_META[selectedNode.data.kind]?.label ?? selectedNode.data.kind} · {selectedNode.id}
+                      <div className="rounded-md border border-border bg-muted/25 px-2.5 py-2">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="truncate text-xs font-medium">{selectedNode.data.label}</div>
+                            <div className="mt-0.5 font-mono text-[10px] text-muted-foreground">
+                              {selectedItem?.title ?? selectedNode.data.kindLabel ?? selectedNode.data.kind} · {selectedNode.id}
+                            </div>
                           </div>
+                          <Button variant="ghost" size="icon-sm" title="删除节点" onClick={deleteNode}>
+                            <Trash2 className="size-3.5 text-destructive" />
+                          </Button>
                         </div>
-                        <Button variant="ghost" size="icon-sm" title="删除节点" onClick={deleteNode}>
-                          <Trash2 className="size-3.5 text-destructive" />
-                        </Button>
+                        {selectedItem?.description || selectedItem?.debugOnly || selectedItem?.requiresPlugin ? (
+                          <div className="mt-1.5 space-y-1">
+                            <div className="flex flex-wrap gap-1">
+                              {selectedItem?.debugOnly ? (
+                                <span className="rounded border border-[var(--warning)]/30 bg-[var(--warning-soft)] px-1.5 py-0.5 text-[9px] text-[var(--warning)]">草稿专用，不可发布</span>
+                              ) : null}
+                              {selectedItem?.requiresPlugin ? (
+                                <span className={`rounded border px-1.5 py-0.5 text-[9px] ${selectedItem.available ? "border-[var(--success)]/30 bg-[var(--success-soft)] text-[var(--success)]" : "border-destructive/25 bg-destructive/8 text-destructive"}`}>
+                                  {selectedItem.available ? "插件已加载" : "未安装连接器插件"}
+                                </span>
+                              ) : null}
+                            </div>
+                            {selectedItem.description ? (
+                              <p className="text-[10px] leading-relaxed text-muted-foreground">{selectedItem.description}</p>
+                            ) : null}
+                          </div>
+                        ) : null}
                       </div>
                       <Field label="节点名称">
                         <Input value={selectedNode.data.label} onChange={(e) => updateNode(selectedNode.id, { label: e.target.value })} />
@@ -506,7 +678,41 @@ function StudioWorkspace({
                       <Field label="节点说明">
                         <Textarea rows={2} value={selectedNode.data.description ?? ""} onChange={(e) => updateNode(selectedNode.id, { description: e.target.value })} placeholder="可选说明" />
                       </Field>
-                      <Field label="节点配置（JSON）" hint={KIND_HINTS[selectedNode.data.kind] ?? "按节点类型填写配置。"}>
+                      {schemaEntries.length ? (
+                        <div className="space-y-2 rounded-md border border-border bg-muted/20 p-2.5">
+                          <div className="text-[11px] font-medium text-muted-foreground">快捷字段</div>
+                          {schemaEntries.map(([key, def]) => {
+                            const label = def.title ?? key;
+                            const value = selectedNode.data.config?.[key];
+                            if (def.type === "boolean") {
+                              return (
+                                <div key={key} className="flex items-center justify-between gap-2">
+                                  <div className="min-w-0">
+                                    <div className="text-[11px]">{label}</div>
+                                    {def.description ? <div className="text-[10px] leading-snug text-muted-foreground">{def.description}</div> : null}
+                                  </div>
+                                  <Switch checked={Boolean(value)} onCheckedChange={(checked) => updateConfigField(key, checked)} aria-label={label} />
+                                </div>
+                              );
+                            }
+                            const numeric = def.type === "number" || def.type === "integer";
+                            return (
+                              <Field key={key} label={label} hint={def.description}>
+                                <Input
+                                  className="h-8 font-mono text-[11px]"
+                                  type={numeric ? "number" : "text"}
+                                  value={value === undefined || value === null ? "" : String(value)}
+                                  onChange={(e) => {
+                                    if (!numeric) updateConfigField(key, e.target.value);
+                                    else updateConfigField(key, e.target.value === "" ? undefined : Number(e.target.value));
+                                  }}
+                                />
+                              </Field>
+                            );
+                          })}
+                        </div>
+                      ) : null}
+                      <Field label="节点配置（JSON）" hint={selectedItem?.hints?.length ? selectedItem.hints.join(" ") : "按节点类型填写配置；快捷字段修改会同步到 JSON。"}>
                         <Textarea rows={11} className="font-mono text-[11px]" spellCheck={false} value={configText} onChange={(e) => onConfigChange(e.target.value)} />
                       </Field>
                       {configError ? <p className="rounded-md border border-destructive/25 bg-destructive/8 px-2 py-1.5 text-[11px] text-destructive" role="alert">{configError}</p> : null}
@@ -593,6 +799,15 @@ function StudioWorkspace({
                         </div>
                         {execResult.error ? <p className="text-[11px] text-destructive">{execResult.error}</p> : null}
                         {execResult.approvalId ? <p className="text-[11px] text-muted-foreground">审批单：<code className="font-mono">{execResult.approvalId}</code></p> : null}
+                        {execResult.callbackPath ? (
+                          <div className="space-y-1 rounded-md border border-[var(--warning)]/30 bg-[var(--warning-soft)]/40 p-2 text-[11px]">
+                            <div className="font-semibold">等待外部回调</div>
+                            <div className="break-all">回调地址：<code className="font-mono">{execResult.callbackPath}</code></div>
+                            {execResult.callbackToken ? <div className="break-all">一次性令牌：<code className="font-mono">{execResult.callbackToken}</code></div> : null}
+                            {typeof execResult.waitExpiresAt === "number" ? <div className="text-muted-foreground">有效期至：{formatDate(execResult.waitExpiresAt * 1000)}</div> : null}
+                            <div className="text-[10px] leading-relaxed text-muted-foreground">令牌仅展示一次；外部系统向回调地址 POST JSON 后执行从等待节点恢复。</div>
+                          </div>
+                        ) : null}
                         {(execResult.steps ?? []).length > 0 ? (
                           <div className="space-y-1.5">
                             {execResult.steps!.map((step, idx) => (

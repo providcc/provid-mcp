@@ -1,5 +1,15 @@
 # Provid MCP 交接记录
 
+## 节点体系扩展 · 2026-12-16
+
+在 0.1.0 基础上新增统一节点体系：`NodeCatalog`/`NodeSpec` 为权威契约，`GET /api/action/node-catalog` 向控制台输出元数据、默认配置、配置 Schema、提示、`debugOnly` 与插件可用性。
+
+- **覆盖范围**：49 个节点（3 入口 + 23 连接器 + 16 转换 + 6 控制/异步 + 1 可靠性），逐项映射参考 ESB 目录 53 项；拒绝并行网关/任意扇出、跨执行共享变量、任意 Java/Python/JS/Shell/Exec 脚本与 HTML 页面节点，详见 `docs/NODE-PLAN.md`。
+- **新增执行能力**：声明式转换/过滤/合并/拆分/模板/裁剪/字段值映射/变量、`jdbc_write`、`sql_execute`（仅写 DML）、`data_query`（经统一数据域 `Queries.run_select`，按业务主体授权执行）、TCP、SFTP/FTP、HTTP 文件上传/下载、SMTP 邮件、Kafka/RabbitMQ/RocketMQ/MQTT/JMS、Dubbo 插件 SPI、`delay`、`sub_process`（已发布版本锁定、嵌套上限 2、禁止环/审批/异步/补偿/调试节点）、`async_queue`/`async_callback`（`async_waits` 持久化、`WAITING_CALLBACK`、一次性限时回调令牌与恢复）、`mock_response`/`debug_log`（草稿专用，发布校验拒绝）。
+- **协议连接**：`ConnectionService` 扩展连接类型与 `options`（以加密连接配置保存）；连接测试支持 HTTP/JDBC/TCP 与协议端口探测。
+- **控制台**：节点库由目录接口生成并默认展开；仅支持拖拽添加，拖到画布空白处按落点创建，拖到已有连线插入并连接两端（保留分支标签，异常/补偿边不拆线）；配置面板增加目录提示与快捷字段；运行面板展示回调路径/一次性令牌/过期时间；执行记录支持 `WAITING_CALLBACK`「待回调」筛选；连接页支持新连接类型与高级选项 JSON。
+- **测试**：后端 36 项（新增 `NodeEngineTest` 5 项、`NodeFeatureIntegrationTest` 5 项、`DataDomainIntegrationTest` 新增 1 项），前端构建与 Playwright 拖拽回归通过。
+
 ## 0.1.0 · 2026-12-16
 
 全新仓库 `provid-mcp`，Maven 坐标 `cc.provid:provid-mcp:0.1.0`，Java 根包 `cc.provid.mcp`。本版合并原 Data MCP 与 Action MCP 的能力为统一 MCP 网关，不提供旧双仓库状态迁移；自身状态仅使用 SQLite（WAL）单文件，外部数据源支持 PostgreSQL、MySQL/MariaDB 与 Doris。
@@ -19,14 +29,14 @@
 | 检查项 | 结果 |
 |---|---|
 | 前端 `tsc --noEmit` + `vite build` | 通过 |
-| 前端第三方声明与 JAR 内嵌 | 通过（`web/dist/THIRD-PARTY.txt`，58 个 JVM 嵌套依赖清单可生成） |
-| Maven 测试 | 25 项通过，0 失败，0 跳过 |
-| 单测明细 | `SeriesPolicyTest` 2、`DorisDialectTest` 3、`MysqlDialectTest` 3、`FlowEngineTest` 4、`ExprEvaluatorTest` 3、`SqlCommandTest` 2 |
-| 集成测试明细 | `UnifiedIntegrationTest` 5（登录/平台、动作审批幂等权限、文件导入、OAuth、审计）；`DataDomainIntegrationTest` 3（数据域配置、数据 MCP 工具与来源回执持久化、只读 scope 阻断） |
-| JAR 运行时检查 | 通过：健康检查、登录、总览、MCP 元数据、数据域/动作域管理接口与静态页面 |
-| 无头 Chromium 控制台回归 | 通过：登录、全部路由渲染、新建主体、新建流程进入编辑器、添加节点、保存草稿、移动端抽屉，控制台零错误 |
+| 前端第三方声明与 JAR 内嵌 | 通过（`web/dist/THIRD-PARTY.txt`，161 个 JVM 嵌套依赖清单可生成） |
+| Maven 测试 | 36 项通过，0 失败，0 跳过 |
+| 单测明细 | `SeriesPolicyTest` 2、`DorisDialectTest` 3、`MysqlDialectTest` 3、`FlowEngineTest` 4、`NodeEngineTest` 5、`ExprEvaluatorTest` 3、`SqlCommandTest` 2 |
+| 集成测试明细 | `UnifiedIntegrationTest` 5；`DataDomainIntegrationTest` 4（数据域配置、MCP 工具与来源回执持久化、只读 scope 阻断、`data_query` 节点主体授权与控制台拒绝）；`NodeFeatureIntegrationTest` 5（节点目录与发布护栏、异步回调恢复、子流程版本锁定与护栏、TCP 与 HTTP 文件传输、SQLite JDBC 写入） |
+| JAR 运行时检查 | 通过：健康检查、登录、总览、MCP 元数据、`/api/action/node-catalog`、数据域/动作域管理接口与静态页面 |
+| 无头 Chromium 控制台回归 | 通过：登录、全部路由渲染、默认展开 49 项节点库、拖拽添加节点、拖到已有连线插入并连接两端且保留分支标签、`dubbo` 不可拖拽/草稿节点标记、目录默认配置应用、点击节点库不添加节点、保存草稿、移动端抽屉，控制台零错误 |
 | 容器镜像/Compose | 未验证：本机 Docker daemon 未启动 |
-| 真实外部 PostgreSQL/MySQL/Doris | 未验证：本轮仅执行方言/查询计划单元测试与模拟数仓集成测试 |
+| 真实外部 PostgreSQL/MySQL/Doris 与协议服务 | 未验证：第三方协议节点与 Dubbo 插件未连接真实服务端；JDBC 写入使用本机 SQLite 夹具验证 |
 | 真实 ChatGPT OAuth/签名附件地址 | 未验证：需要公网 HTTPS 与客户端管理页回调配置 |
 
 ### 复跑入口
@@ -52,5 +62,5 @@ python3 deploy/notices.py
 
 - 单实例单活动进程；未实现多副本调度、并行分支恢复与跨系统恰好一次。
 - 导入预览缓存仅在内存保留 30 分钟，重启后需重新预览；来源回执持久化但重新核验依赖原数据权限仍有效且数据未变化。
-- 未实现外部 OIDC JWT 映射、旧版迁移 CLI、旧 OpenAPI/独立动作路由（已按要求不保留）；RFC/SFTP 等未实现连接器发布时拒绝。
-- 下一步优先在具备 Docker 与真实外部数据库的环境完成实库查询/写入与容器回归，再完成公网 OAuth/附件签名地址联调。
+- 未实现外部 OIDC JWT 映射、旧版迁移 CLI、旧 OpenAPI/独立动作路由（已按要求不保留）；拒绝并行网关、共享变量、任意脚本与 HTML 页面节点，详见 `docs/NODE-PLAN.md`。Dubbo 需安装 `ConnectorPlugin` 插件；RFC（SAP）、Oracle、SQL Server 等需扩展驱动，未具备时发布校验拒绝。
+- 下一步优先在具备 Docker 与真实外部数据库/消息中间件/邮件/文件服务端的环境完成实库与协议联调、容器回归，再完成公网 OAuth/附件签名地址联调。

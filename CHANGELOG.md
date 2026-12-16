@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased — 2026-12-16
+
+### 节点体系扩展
+
+- **统一节点目录**：新增 `NodeCatalog` / `NodeSpec` 与 `GET /api/action/node-catalog`，提供 49 个节点的元数据、默认配置、配置 Schema、提示、`debugOnly` 与插件可用性；映射参考 ESB 目录 53 项并拒绝并行网关、全局共享变量、任意脚本与 HTML 页面节点（详见 `docs/NODE-PLAN.md`）。
+- **声明式转换与执行内变量**：`mapping`、`field_value_map`、`data_filter`、`data_transform`、`template_render`、`response_crop`、`return_data`、`data_merge`、`data_split`、`variable_set`、`schema_validate`、`xml_json`、`script`、`note`、`switch`；变量仅本次执行可见并支持审批/回调恢复重建。
+- **受控数据与写入**：`data_query` 通过统一数据域按业务主体授权执行受控查询；`jdbc_write` 参数化表写入；`postgres`/`mysql`/`doris`/`sql_execute` 仅允许写入 DML 并拒绝 SELECT。
+- **协议连接**：`tcp`、`sftp_read`/`sftp_write`、`ftp_read`/`ftp_write`、`file_upload`/`file_download`、`email_send`（SMTP）、`kafka_send`、`rabbitmq_send`、`rocketmq_send`、`mqtt_send`、`jms_send`、`dubbo`（`ConnectorPlugin` SPI）；连接新增类型与加密 `options`。
+- **控制与治理**：`sub_process`（已发布版本、版本摘要锁定、防环、深度上限 2）、`async_queue`/`async_callback`（`async_waits`、`WAITING_CALLBACK`、一次性限时回调 `POST /api/action/callbacks/{token}`）、`delay`（有界同步等待）、`mock_response`/`debug_log` 草稿专用发布拒绝、`compensate` 可靠性分类。
+- **控制台**：节点库由目录接口动态生成并默认展开；仅支持拖拽添加，拖到已有连线插入并连接两端（保留分支标签）；节点卡片使用目录图标/分类；配置面板展示目录说明与快捷字段；连接页支持新连接类型与高级选项；执行记录支持「待回调」；运行面板展示回调路径、令牌与过期时间。
+- **测试与文档**：后端测试增至 36 项（`NodeEngineTest` 5、`NodeFeatureIntegrationTest` 5、`DataDomainIntegrationTest` 4 等）；新增 `docs/NODE-PLAN.md` 并更新 README/DESIGN/PLAN/HANDOFF/ACCEPTANCE 与浏览器拖拽回归记录。
+
 ## 0.1.0 — 2026-12-16
 
 首个一体化版本，采用 Apache-2.0 许可。
@@ -17,5 +29,5 @@
 
 ### 验证与边界
 
-- 前端类型检查与生产构建通过；25 项后端自动化测试全部通过；本地 JAR 接口检查与无头 Chromium 控制台回归通过。
-- 本机 Docker daemon 未启动，未执行容器镜像构建；外部 PostgreSQL/MySQL/Doris 实库与远程 ChatGPT OAuth/签名附件尚未实机联调。
+- 前端类型检查与生产构建通过；36 项后端自动化测试全部通过；本地 JAR 接口检查与无头 Chromium 控制台回归通过。
+- 本机 Docker daemon 未启动，未执行容器镜像构建；外部 PostgreSQL/MySQL/Doris 实库、协议服务端与远程 ChatGPT OAuth/签名附件尚未实机联调。

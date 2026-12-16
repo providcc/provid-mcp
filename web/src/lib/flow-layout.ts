@@ -1,12 +1,22 @@
 import { MarkerType, Position, type Edge, type Node } from "@xyflow/react";
-import type { FlowDsl, FlowEdgeDsl, FlowNodeDsl, RiskTier } from "@/types";
+import type {
+  FlowDsl,
+  FlowEdgeDsl,
+  FlowNodeDsl,
+  NodeCatalog,
+  NodeCatalogItem,
+  NodeCategory,
+  RiskTier,
+} from "@/types";
 
-export type NodeCategory = "trigger" | "connector" | "transform" | "control";
+export type { NodeCategory } from "@/types";
 
 export type FlowNodeData = {
   end?: boolean;
   category: NodeCategory;
   kind: string;
+  kindLabel?: string;
+  icon?: string;
   label: string;
   description?: string;
   config: Record<string, unknown>;
@@ -105,20 +115,26 @@ export function appendPosition(nodes: StudioNode[], selected: StudioNode | null)
   return { x, y };
 }
 
-export function toStudioNodes(dsl: FlowDsl): StudioNode[] {
-  const nodes = (dsl.nodes ?? []).map<StudioNode>((n, i) => ({
-    id: n.id,
-    type: "flowNode",
-    position: n.position ?? { x: 40 + (i % 3) * 260, y: 40 + Math.floor(i / 3) * 150 },
-    data: {
-      category: (n.category ?? "transform") as NodeCategory,
-      kind: n.kind,
-      label: n.label || n.kind,
-      description: n.description,
-      config: (n.config ?? {}) as Record<string, unknown>,
-      status: "idle",
-    },
-  }));
+export function toStudioNodes(dsl: FlowDsl, catalog?: NodeCatalog): StudioNode[] {
+  const meta = new Map((catalog?.nodes ?? []).map((n) => [n.kind, n]));
+  const nodes = (dsl.nodes ?? []).map<StudioNode>((n, i) => {
+    const item = meta.get(n.kind);
+    return {
+      id: n.id,
+      type: "flowNode",
+      position: n.position ?? { x: 40 + (i % 3) * 260, y: 40 + Math.floor(i / 3) * 150 },
+      data: {
+        category: (item?.category ?? n.category ?? "transform") as NodeCategory,
+        kind: n.kind,
+        kindLabel: item?.title,
+        icon: item?.icon,
+        label: n.label || n.kind,
+        description: n.description,
+        config: (n.config ?? {}) as Record<string, unknown>,
+        status: "idle",
+      },
+    };
+  });
   return dsl.layout === "horizontal" ? nodes : arrange(nodes, toStudioEdges(dsl));
 }
 
@@ -165,59 +181,104 @@ export function toDsl(nodes: StudioNode[], edges: StudioEdge[], base: FlowDsl, d
   return out;
 }
 
-export function defaultConfig(kind: string): Record<string, unknown> {
-  switch (kind) {
-    case "mcp_action":
-      return {
-        toolName: `act_${Math.random().toString(36).slice(2, 7)}`,
-        dryRunSupported: true,
-        inputSchema: { type: "object", properties: {}, required: [] },
-      };
-    case "schedule":
-      return { cron: "0 2 * * *", timezone: "Asia/Shanghai" };
-    case "http":
-      return { method: "POST", path: "/v1/records", bodyJson: {} };
-    case "soap":
-      return { operation: "invoke" };
-    case "postgres":
-    case "mysql":
-      return { sql: "SELECT 1" };
-    case "doris":
-      return { table: "dwd_table", batchSize: 5000 };
-    case "im_bot":
-      return { message: "写操作通知：{{input.requestId}}" };
-    case "mapping":
-      return { mappings: {} };
-    case "xml_json":
-      return { mode: "json_to_xml", rootTag: "Envelope" };
-    case "schema_validate":
-      return { schema: { type: "object", required: [], properties: {} } };
-    case "script":
-      return { expression: "input" };
-    case "switch":
-      return { expression: "true", trueLabel: "true", falseLabel: "false" };
-    case "approval":
-      return { message: "请确认本次写操作", timeoutSec: 43200 };
-    case "compensate":
-      return { note: "记录并通知失败补偿" };
-    default:
-      return {};
-  }
+function cloneConfig(value: Record<string, unknown>): Record<string, unknown> {
+  return JSON.parse(JSON.stringify(value ?? {})) as Record<string, unknown>;
 }
 
-export function makeNode(kind: string, label: string, category: NodeCategory, x: number, y: number): StudioNode {
+export function makeNode(item: NodeCatalogItem, x: number, y: number, label?: string): StudioNode {
+  const config = cloneConfig(item.defaultConfig ?? {});
+  if (item.kind === "mcp_action" && !String(config.toolName ?? "").trim()) {
+    config.toolName = `act_${Math.random().toString(36).slice(2, 7)}`;
+  }
   return {
-    id: `${kind}_${Math.random().toString(36).slice(2, 7)}`,
+    id: `${item.kind}_${Math.random().toString(36).slice(2, 7)}`,
     type: "flowNode",
     position: { x, y },
     data: {
-      category,
-      kind,
-      label,
-      config: defaultConfig(kind),
+      category: (item.category ?? "transform") as NodeCategory,
+      kind: item.kind,
+      kindLabel: item.title,
+      icon: item.icon,
+      label: label ?? item.title,
+      description: item.description,
+      config,
       status: "idle",
     },
   };
+}
+
+export type Point = { x: number; y: number };
+
+function height(node: StudioNode) {
+  return node.data.category === "trigger" ? TERMINAL_HEIGHT : CARD_HEIGHT;
+}
+
+function handlePoint(node: StudioNode, handle: string): Point {
+  const w = width(node);
+  const h = height(node);
+  const x = node.position.x;
+  const y = node.position.y;
+  switch (handle) {
+    case "left":
+      return { x, y: y + h / 2 };
+    case "right":
+      return { x: x + w, y: y + h / 2 };
+    case "up":
+    case "top":
+      return { x: x + w / 2, y };
+    case "down":
+    case "bottom":
+      return { x: x + w / 2, y: y + h };
+    default:
+      return { x: x + w / 2, y: y + h / 2 };
+  }
+}
+
+/** Approximate the rendered smoothstep edge endpoints using the same handle rules as canvasGraph. */
+export function edgeEndpoints(nodes: StudioNode[], edge: StudioEdge): { source: Point; target: Point } | null {
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const from = byId.get(edge.source);
+  const to = byId.get(edge.target);
+  if (!from || !to) return null;
+  const dx = to.position.x - from.position.x;
+  const dy = to.position.y - from.position.y;
+  let sourceHandle = "right";
+  let targetHandle = "left";
+  if (Math.abs(dy) > CARD_HEIGHT) {
+    if (Math.abs(dx) < CARD_WIDTH || from.data.kind === "switch") sourceHandle = dy > 0 ? "down" : "up";
+    if (Math.abs(dx) < CARD_WIDTH || sourceHandle === "right") targetHandle = dy > 0 ? "top" : "bottom";
+  }
+  return { source: handlePoint(from, sourceHandle), target: handlePoint(to, targetHandle) };
+}
+
+function distanceToSegment(p: Point, a: Point, b: Point): number {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const lengthSq = dx * dx + dy * dy;
+  if (lengthSq === 0) return Math.hypot(p.x - a.x, p.y - a.y);
+  let t = ((p.x - a.x) * dx + (p.y - a.y) * dy) / lengthSq;
+  t = Math.max(0, Math.min(1, t));
+  const projX = a.x + t * dx;
+  const projY = a.y + t * dy;
+  return Math.hypot(p.x - projX, p.y - projY);
+}
+
+/** Find the nearest real edge whose rendered line passes near a flow-space point. */
+export function findEdgeNearPoint(
+  nodes: StudioNode[],
+  edges: StudioEdge[],
+  point: Point,
+  threshold = 32,
+): { edge: StudioEdge; distance: number } | null {
+  let best: { edge: StudioEdge; distance: number } | null = null;
+  for (const edge of edges) {
+    if (String(edge.id).startsWith("::end:") || edge.source.startsWith("::end:")) continue;
+    const endpoints = edgeEndpoints(nodes, edge);
+    if (!endpoints) continue;
+    const distance = distanceToSegment(point, endpoints.source, endpoints.target);
+    if (distance <= threshold && (!best || distance < best.distance)) best = { edge, distance };
+  }
+  return best;
 }
 
 export function sampleInputFromSchema(flow: FlowDsl): Record<string, unknown> {
@@ -296,51 +357,6 @@ export function canvasGraph(nodes: StudioNode[], edges: StudioEdge[]) {
   }
   return { nodes: graphNodes, edges: graphEdges };
 }
-
-export const KIND_META: Record<string, { label: string; category: NodeCategory }> = {
-  mcp_action: { label: "MCP 入口", category: "trigger" },
-  webhook: { label: "MCP 入口", category: "trigger" },
-  schedule: { label: "定时调度", category: "trigger" },
-  http: { label: "HTTP 接口", category: "connector" },
-  soap: { label: "SOAP / WebService", category: "connector" },
-  postgres: { label: "PostgreSQL", category: "connector" },
-  mysql: { label: "MySQL", category: "connector" },
-  doris: { label: "Apache Doris", category: "connector" },
-  im_bot: { label: "消息通知", category: "connector" },
-  mapping: { label: "字段映射模板", category: "transform" },
-  xml_json: { label: "XML ↔ JSON", category: "transform" },
-  schema_validate: { label: "输入结构校验", category: "transform" },
-  script: { label: "受限表达式", category: "transform" },
-  switch: { label: "条件路由", category: "control" },
-  approval: { label: "写操作人工审批", category: "control" },
-  compensate: { label: "失败补偿", category: "control" },
-};
-
-export const PALETTE_GROUPS: { title: string; kinds: { kind: string; label: string; category: NodeCategory }[] }[] = [
-  { title: "入口触发", kinds: [{ kind: "mcp_action", label: "MCP 入口", category: "trigger" }, { kind: "schedule", label: "定时调度", category: "trigger" }] },
-  {
-    title: "系统连接",
-    kinds: [
-      { kind: "http", label: "HTTP 接口", category: "connector" },
-      { kind: "soap", label: "SOAP / WebService", category: "connector" },
-      { kind: "im_bot", label: "消息通知", category: "connector" },
-      { kind: "postgres", label: "PostgreSQL", category: "connector" },
-      { kind: "mysql", label: "MySQL", category: "connector" },
-      { kind: "doris", label: "Apache Doris", category: "connector" },
-    ],
-  },
-  {
-    title: "映射与转换",
-    kinds: [
-      { kind: "mapping", label: "字段映射模板", category: "transform" },
-      { kind: "xml_json", label: "XML ↔ JSON", category: "transform" },
-      { kind: "schema_validate", label: "输入结构校验", category: "transform" },
-      { kind: "script", label: "受限表达式", category: "transform" },
-      { kind: "switch", label: "条件路由", category: "control" },
-    ],
-  },
-  { title: "控制与补偿", kinds: [{ kind: "approval", label: "写操作人工审批", category: "control" }, { kind: "compensate", label: "失败补偿", category: "control" }] },
-];
 
 export const RISK_OPTIONS: { value: RiskTier; label: string }[] = [
   { value: "safe_write", label: "低风险写入" },

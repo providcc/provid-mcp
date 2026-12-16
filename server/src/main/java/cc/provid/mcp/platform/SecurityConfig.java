@@ -50,7 +50,8 @@ public class SecurityConfig {
             boolean isApi = path.startsWith("/api/");
             if (isApi) {
                 if ((req.getMethod().equalsIgnoreCase("GET") && (path.equals("/api/health") || path.equals("/api/auth/me")))
-                        || (req.getMethod().equalsIgnoreCase("POST") && path.equals("/api/auth/login"))) {
+                        || (req.getMethod().equalsIgnoreCase("POST") && path.equals("/api/auth/login"))
+                        || (req.getMethod().equalsIgnoreCase("POST") && path.startsWith("/api/action/callbacks/"))) {
                     chain.doFilter(request, response);
                     return;
                 }

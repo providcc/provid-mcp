@@ -119,7 +119,18 @@ docker run --rm -p 127.0.0.1:8080:8080 \
 - **业务动作**：流程管理、横向紧凑流程编辑器、下游连接、审批中心、执行记录、文件导入
 - **治理与系统**：统一审计日志、系统设置
 
-流程编辑器沿用从左到右的横向编排，节点为 160 × 62 的紧凑卡片（开始/结束为 76 × 34 胶囊），支持拖动保存、横向整理、节点库、JSON 配置面板、MCP 发布设置、预演/正式运行与节点追踪。血缘图谱同样使用 `@xyflow/react`，支持已发布同源血缘和实库拓扑两种模式。
+流程编辑器沿用从左到右的横向编排，节点为 160 × 62 的紧凑卡片（开始/结束为 76 × 34 胶囊），支持拖动保存、横向整理、默认展开的节点库、JSON 配置面板、MCP 发布设置、预演/正式运行与节点追踪。节点库由统一目录 `GET /api/action/node-catalog` 驱动，仅支持拖拽添加：拖到画布空白处按落点创建节点，拖到已有连线上会插入该连线并自动连接两端（保留分支标签）。血缘图谱同样使用 `@xyflow/react`，支持已发布同源血缘和实库拓扑两种模式。
+
+## 节点体系与协议连接
+
+节点目录共 49 个节点，覆盖入口、系统连接、声明式转换、控制与异步、可靠性补偿五类；`docs/NODE-PLAN.md` 记录了参考 ESB 目录 53 项节点的逐项映射与拒绝清单。核心能力：
+
+- **声明式转换**：字段映射、字段值转换、受限表达式、模板渲染、数据清洗、过滤、合并、拆分、裁剪、返回数据、Schema 校验、XML/JSON 转换、说明文字与执行内变量（`variable_set` 仅本次执行可见，审批/异步恢复自动重建）。
+- **受控读写**：`jdbc_write` 按表列映射参数化写入（单行/批量上限），`postgres`/`mysql`/`doris`/`sql_execute` 仅允许写入 DML 并拒绝 SELECT；`data_query` 经统一数据域 `Queries.run_select` 与业务主体授权执行受控单表查询。
+- **协议连接**：HTTP/SOAP、人工审批、TCP、SFTP/FTP 文件读写、HTTP 文件上传/下载、SMTP 邮件、钉钉/企业微信/飞书通知、Kafka、RabbitMQ、RocketMQ、MQTT、JMS；连接支持非明文 `options` 保存协议参数。Dubbo 通过可选 `ConnectorPlugin` SPI（`ServiceLoader`）接入，未安装插件时发布校验返回 `CONNECTOR_PLUGIN_REQUIRED`。
+- **受治理异步**：`async_queue`/`async_callback` 持久化等待凭据并挂起为 `WAITING_CALLBACK`，通过一次性限时令牌回调 `POST /api/action/callbacks/{token}` 恢复；重复使用、过期与伪造令牌均被拒绝。
+- **子流程与治理**：`sub_process` 仅调用已发布版本、锁定子流程版本摘要（子流程重发布触发 `PLAN_CHANGED`）、禁止环与嵌套超过 2 层、禁止子流程包含审批/异步/补偿/调试节点；`mock_response`/`debug_log` 为草稿专用，发布校验拒绝。
+- **纯受限表达式**：`switch`、过滤、映射等仅使用无副作用的受限 `ExprEvaluator`，不执行任意 Java/Python/JS/Shell 脚本，不提供并行网关/任意扇出、跨执行共享变量或 HTML 页面节点。
 
 ## 数据查询配置路径
 
@@ -143,7 +154,7 @@ docker run --rm -p 127.0.0.1:8080:8080 \
 4. 客户端先调用 `validate_or_dry_run` 再调用 `execute_action`，提供稳定业务幂等键；高风险流程返回 `WAITING_APPROVAL`。管理员在「审批中心」批准后，执行从审批节点恢复并重新校验计划、密钥权限与来源凭证。
 5. 正式写入使用主体、流程与操作号作为幂等范围：同操作号同输入返回原执行，不同输入返回冲突，并发提交只创建一次执行。节点副作用前记录执行意图；下游返回 HTTP 202 或异常中断时进入 `RECONCILE` 待核对状态，禁止直接重放正式写入。
 
-支持连接器：HTTP、Webhook、SOAP、消息通知、PostgreSQL、MySQL/MariaDB、Doris，以及受限映射、Schema 校验、XML/JSON 转换、表达式、条件路由、人工审批和补偿节点。RFC、SFTP 等未实现连接器可在草稿保留，但发布时被拒绝。SQL 节点与补偿使用固定模板和参数绑定，默认要求影响一行，数量不符时回滚。
+支持 HTTP、Webhook、SOAP、消息通知、邮件、PostgreSQL、MySQL/MariaDB、Doris、TCP、SFTP、FTP、Kafka、RabbitMQ、RocketMQ、MQTT、JMS 与 `ConnectorPlugin` 插件节点（如 Dubbo），以及声明式映射/转换、执行内变量、子流程、异步队列/回调、条件路由、人工审批、有界延时和补偿节点。SQL 写节点与补偿使用固定模板和参数绑定，默认要求影响一行，数量不符时回滚；查询节点只通过统一数据域执行。RFC（SAP）等需要扩展驱动或插件的连接可在草稿保留，发布时被拒绝；并行网关、共享变量、任意脚本与 HTML 页面节点不在支持范围。
 
 ## 文件导入
 
@@ -172,14 +183,14 @@ mvn -B -f server/pom.xml clean verify
 python3 deploy/notices.py
 ```
 
-当前仓库包含 **25 项后端自动化测试**（17 项领域/方言/引擎单测 + 8 项 Spring 集成测试），覆盖统一登录与会话、主体/密钥权限交集、OAuth PKCE/刷新轮换/重放撤销/Scope 收窄、16 工具目录与调用、动作审批/幂等/撤回/权限拒绝/密钥吊销、文件导入预览与提交、统一审计、数据域作用域策略与来源回执 SQLite 持久化等。前端 `tsc --noEmit` 与 Vite 生产构建通过，并已完成本地 JAR 启动、接口与无头 Chromium 控制台回归。
+当前仓库包含 **36 项后端自动化测试**（22 项领域/方言/引擎单测 + 14 项 Spring 集成测试），覆盖统一登录与会话、主体/密钥权限交集、OAuth PKCE/刷新轮换/重放撤销/Scope 收窄、16 工具目录与调用、动作审批/幂等/撤回/权限拒绝/密钥吊销、文件导入预览与提交、统一审计、数据域作用域策略与来源回执 SQLite 持久化，以及扩展节点目录、声明式转换、执行内变量、审批/异步回调恢复、子流程版本锁定与护栏、TCP、HTTP 文件传输、JDBC 表写入/SQL 写入、插件缺失拒绝等。前端 `tsc --noEmit` 与 Vite 生产构建通过，并已完成本地 JAR 启动、接口与无头 Chromium 控制台回归（默认展开节点库、拖拽添加、拖到连线插入）。
 
-详细验收记录与未验证边界见 [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md)、[HANDOFF.md](HANDOFF.md)、[DESIGN.md](DESIGN.md) 和 [PLAN.md](PLAN.md)。
+详细验收记录与未验证边界见 [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md)、[docs/NODE-PLAN.md](docs/NODE-PLAN.md)、[HANDOFF.md](HANDOFF.md)、[DESIGN.md](DESIGN.md) 和 [PLAN.md](PLAN.md)。
 
 ## 当前能力边界
 
 - 单实例单活动进程：不支持多副本调度、并行流程分支恢复与跨系统恰好一次保证。
-- 外部数据源实库回归（PostgreSQL/MySQL/Doris）在本轮仅完成方言与查询计划单元测试及服务层集成测试，未在本机连接真实数据库执行；本轮也未执行 Docker 镜像构建（本机 Docker daemon 未启动）。
+- 外部数据源实库回归（PostgreSQL/MySQL/Doris）在本轮仅完成方言与查询计划单元测试及服务层集成测试，未在本机连接真实数据库执行；Kafka/RabbitMQ/RocketMQ/MQTT/JMS/SMTP/SFTP/FTP 等协议节点与 Dubbo 插件未连接真实服务端联调。本轮也未执行 Docker 镜像构建（本机 Docker daemon 未启动）。
 - 真实 ChatGPT 远程 OAuth 连接与签名附件下载地址需要在具备 HTTPS 公网地址和客户端管理页回调地址的环境中验证。
 - 来源回执有效期 5 分钟、最多保留 2048 条，仅支持带数据版本的完整单行明细调用；回执持久化在 SQLite 但重新核验依赖原数据授权仍有效且数据未变化。
 - 企业通讯录来源支持配置与同步流程，但本轮未连接真实企业微信/飞书/钉钉组织验证。

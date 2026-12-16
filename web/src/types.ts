@@ -61,9 +61,45 @@ export type ConsoleUser = {
 
 export type RiskTier = "safe_write" | "guarded_write" | "high_risk";
 
+export type NodeCategory = "trigger" | "connector" | "transform" | "control" | "reliability";
+
+export type NodeConfigProperty = {
+  type?: string;
+  title?: string;
+  description?: string;
+  [key: string]: unknown;
+};
+
+export type NodeCatalogItem = {
+  kind: string;
+  title: string;
+  description: string;
+  category: NodeCategory | string;
+  icon: string;
+  effect: string;
+  external: boolean;
+  connectionRequired: boolean;
+  debugOnly: boolean;
+  requiresPlugin: boolean;
+  available: boolean;
+  defaultConfig: Record<string, unknown>;
+  configSchema: {
+    type?: string;
+    properties?: Record<string, NodeConfigProperty>;
+    required?: string[];
+  };
+  hints: string[];
+};
+
+export type NodeCatalog = {
+  version: string;
+  categories: string[];
+  nodes: NodeCatalogItem[];
+};
+
 export type FlowNodeDsl = {
   id: string;
-  category: "trigger" | "connector" | "transform" | "control";
+  category: NodeCategory;
   kind: string;
   label: string;
   description?: string;
@@ -118,6 +154,7 @@ export type ConnectionRecord = {
   description: string;
   username?: string | null;
   hasCredentials?: boolean;
+  options?: Record<string, unknown>;
   createdAt: string;
   updatedAt: string;
 };
@@ -156,6 +193,11 @@ export type ExecutionRecord = {
   approval?: ApprovalRecord;
   approvalId?: string;
   approvalRequired?: boolean;
+  waitingCallback?: boolean;
+  callbackToken?: string;
+  callbackPath?: string;
+  waitExpiresAt?: number;
+  waitKind?: string;
   plannedSteps?: unknown;
   dryRunSummary?: unknown;
 };

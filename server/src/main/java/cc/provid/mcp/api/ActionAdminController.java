@@ -3,6 +3,7 @@ package cc.provid.mcp.api;
 import cc.provid.mcp.action.application.ConnectionService;
 import cc.provid.mcp.action.application.FlowService;
 import cc.provid.mcp.action.application.ImportService;
+import cc.provid.mcp.action.application.NodeCatalogService;
 import cc.provid.mcp.platform.AuditService;
 import cc.provid.mcp.platform.RequestActor;
 import org.springframework.beans.factory.annotation.Value;
@@ -18,19 +19,21 @@ public class ActionAdminController {
     private final FlowService flows;
     private final ConnectionService connections;
     private final ImportService imports;
+    private final NodeCatalogService nodeCatalog;
     private final AuditService audit;
     private final String publicUrl;
     private final String client;
     private final String redirect;
 
     public ActionAdminController(FlowService flows, ConnectionService connections, ImportService imports,
-                                 AuditService audit,
+                                 NodeCatalogService nodeCatalog, AuditService audit,
                                  @Value("${provid-mcp.public-url:http://localhost:8080}") String publicUrl,
                                  @Value("${provid-mcp.client:provid-mcp-local}") String client,
                                  @Value("${provid-mcp.redirect:}") String redirect) {
         this.flows = flows;
         this.connections = connections;
         this.imports = imports;
+        this.nodeCatalog = nodeCatalog;
         this.audit = audit;
         this.publicUrl = publicUrl.replaceFirst("/$", "");
         this.client = client;
@@ -43,6 +46,24 @@ public class ActionAdminController {
             audit.record(actor, "USER", actor, "ACTION_GOVERNANCE", action, target, "OK", detail, "console", 0);
         } catch (RuntimeException ignored) {
         }
+    }
+
+    @GetMapping("/node-catalog")
+    public Map<String, Object> nodeCatalog() {
+        RequestActor.current();
+        return nodeCatalog.catalog();
+    }
+
+    @PostMapping("/callbacks/{token}")
+    public Map<String, Object> callback(@PathVariable String token,
+                                        @RequestBody(required = false) Map<String, Object> payload) {
+        return flows.resumeCallback(token, payload == null ? Map.of() : payload);
+    }
+
+    @GetMapping("/async-waits")
+    public Map<String, Object> asyncWaits() {
+        RequestActor.current();
+        return flows.asyncWaits();
     }
 
     /* ---------------- Flows ---------------- */

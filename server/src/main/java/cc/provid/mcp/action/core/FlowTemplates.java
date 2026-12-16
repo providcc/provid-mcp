@@ -199,15 +199,19 @@ public final class FlowTemplates {
         ArrayNode nodes = json.createArrayNode();
         nodes.add(node(json, "cron", "trigger", "schedule", "定时增量调度", "按 Cron 周期拉取增量数据。",
                 220, 0, obj(json, "cron", "*/30 * * * *", "timezone", "Asia/Shanghai")));
-        nodes.add(node(json, "read", "connector", "oracle", "抽取遗留业务库", "从业务库读取增量数据。",
-                220, 115, obj(json, "sql", "SELECT * FROM MES_WO WHERE UPDATED_AT > :watermark")));
+        nodes.add(node(json, "read", "connector", "data_query", "受控读取业务数据", "以业务主体密钥经统一数据域查询已登记数据源。",
+                220, 115, obj(json, "serviceId", "pg", "db", "demo",
+                        "sql", "SELECT order_id, region, amount FROM demo.orders")));
         nodes.add(node(json, "map", "transform", "mapping", "清洗与口径标准化", "字段标准化与脱敏。",
                 220, 230, mappingConfig(json, new String[][]{
-                        {"workOrderNo", "{{input.workOrderNo}}"},
-                        {"qty", "{{input.qty}}"}
+                        {"workOrderNo", "{{steps.read.output.rows.0.order_id}}"},
+                        {"qty", "{{steps.read.output.rows.0.amount}}"}
                 })));
-        nodes.add(node(json, "write", "connector", "doris", "写入分析数仓", "批量写入数仓。",
-                220, 345, obj(json, "table", "dwd_sync_table", "batchSize", 5000)));
+        nodes.add(node(json, "write", "connector", "jdbc_write", "写入分析数仓", "按列映射参数化批量写入数仓表。",
+                220, 345, obj(json, "connectionId", "conn_doris", "table", "dwd_sync_table",
+                        "columns", obj(json, "work_order_no", "{{steps.map.output.data.workOrderNo}}",
+                                "qty", "{{steps.map.output.data.qty}}"),
+                        "expectedRows", 1)));
         dsl.set("nodes", nodes);
 
         ArrayNode edges = json.createArrayNode();

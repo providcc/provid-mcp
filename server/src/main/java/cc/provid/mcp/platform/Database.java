@@ -4,6 +4,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
 import java.sql.SQLException;
+import java.time.Instant;
 import java.util.List;
 
 /** Initializes the unified platform and action tables in the single SQLite state database. */
@@ -215,7 +216,21 @@ public class Database {
               job_id TEXT NOT NULL,
               row_no INTEGER NOT NULL,
               row_json TEXT NOT NULL
-            )"""
+            )""",
+            """
+            CREATE TABLE IF NOT EXISTS async_waits (
+              token_hash TEXT PRIMARY KEY,
+              execution_id TEXT NOT NULL,
+              flow_id TEXT NOT NULL,
+              node_id TEXT NOT NULL,
+              kind TEXT NOT NULL,
+              status TEXT NOT NULL,
+              expires BIGINT NOT NULL,
+              created_at TEXT NOT NULL,
+              completed_at TEXT
+            )""",
+            "CREATE INDEX IF NOT EXISTS async_waits_execution ON async_waits(execution_id)",
+            "CREATE INDEX IF NOT EXISTS async_waits_status ON async_waits(status, expires)"
     );
 
     private final JdbcTemplate jdbc;
@@ -229,6 +244,11 @@ public class Database {
         // Single-instance state: never automatically resubmit an interrupted external effect.
         jdbc.update("UPDATE executions SET status='RECONCILE' WHERE status='RUNNING' AND id IN (SELECT execution_id FROM execution_guard)");
         jdbc.update("UPDATE approvals SET status='RECONCILE' WHERE status='PROCESSING'");
+        jdbc.update("UPDATE async_waits SET status='FAILED', completed_at=? WHERE status='PROCESSING'", Instant.now().toString());
+        jdbc.update("""
+                UPDATE async_waits SET status='CANCELLED', completed_at=?
+                WHERE status='PENDING' AND execution_id IN (SELECT id FROM executions WHERE status<>'WAITING_CALLBACK')
+                """, Instant.now().toString());
         jdbc.update("UPDATE flows SET status='DRAFT' WHERE status='PUBLISHED' AND id NOT IN (SELECT flow_id FROM published_versions)");
     }
 

@@ -22,7 +22,9 @@ import java.util.regex.Pattern;
 @Service
 public class ConnectionService {
     private static final Set<String> KINDS = Set.of(
-            "sap_rfc", "soap", "http", "postgres", "mysql", "oracle", "mssql", "doris", "sftp", "im_bot", "data_mcp");
+            "sap_rfc", "soap", "http", "webhook", "postgres", "mysql", "doris", "oracle", "mssql",
+            "sftp", "ftp", "smtp", "tcp", "kafka", "rabbitmq", "rocketmq", "mqtt", "jms", "dubbo",
+            "im_bot", "data_mcp");
     private static final Pattern ENDPOINT = Pattern.compile("^[a-zA-Z][a-zA-Z0-9+.-]*://.+");
 
     private final ConnectionRepository repo;
@@ -52,6 +54,7 @@ public class ConnectionService {
         Map<String, Object> cfg = new LinkedHashMap<>();
         if (body.get("username") != null && !str(body.get("username")).isBlank()) cfg.put("username", str(body.get("username")).trim());
         if (body.get("password") != null && !str(body.get("password")).isBlank()) cfg.put("password", str(body.get("password")));
+        if (body.get("options") instanceof Map<?, ?> opts) cfg.put("options", opts);
         return repo.create(name, kind, endpoint, cfg, str(body.get("description")).trim(), "UNVERIFIED");
     }
 
@@ -72,11 +75,39 @@ public class ConnectionService {
             switch (c.kind()) {
                 case "http", "webhook", "soap", "im_bot", "data_mcp" -> {
                     HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(4)).build();
-                    HttpRequest req = HttpRequest.newBuilder(URI.create(c.endpoint()))
-                            .timeout(Duration.ofSeconds(4)).GET().build();
+                    URI endpoint = URI.create(c.endpoint());
+                    HttpRequest req;
+                    if ("soap".equals(c.kind())) {
+                        req = HttpRequest.newBuilder(endpoint).timeout(Duration.ofSeconds(4)).GET().build();
+                    } else {
+                        req = HttpRequest.newBuilder(endpoint).timeout(Duration.ofSeconds(4)).GET().build();
+                    }
                     HttpResponse<Void> resp = client.send(req, HttpResponse.BodyHandlers.discarding());
-                    ok = true;
-                    message = "服务可达 (HTTP " + resp.statusCode() + ")";
+                    ok = resp.statusCode() < 500;
+                    message = "服务可达 (HTTP " + resp.statusCode() + ")" + (ok ? "" : "，服务端暂时不可用");
+                }
+                case "tcp", "sftp", "ftp", "smtp", "kafka", "rabbitmq", "rocketmq", "mqtt", "jms", "dubbo" -> {
+                    URI uri = URI.create(c.endpoint());
+                    String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase();
+                    String host = uri.getHost();
+                    int port = uri.getPort() > 0 ? uri.getPort() : switch (c.kind()) {
+                        case "sftp" -> 22;
+                        case "ftp" -> 21;
+                        case "smtp" -> "smtps".equals(scheme) ? 465 : 25;
+                        case "kafka" -> 9092;
+                        case "rabbitmq" -> 5672;
+                        case "rocketmq" -> 9876;
+                        case "mqtt" -> 1883;
+                        case "jms" -> 61616;
+                        case "dubbo" -> 20880;
+                        default -> 0;
+                    };
+                    if (host == null || port <= 0) throw new Problem(400, "BAD_ENDPOINT");
+                    try (java.net.Socket socket = new java.net.Socket()) {
+                        socket.connect(new java.net.InetSocketAddress(host, port), 4000);
+                        ok = true;
+                        message = "TCP 端口可达 " + host + ":" + port;
+                    }
                 }
                 case "postgres", "mysql", "doris" -> {
                     String jdbcUrl = jdbcUrl(c.kind(), c.endpoint());
@@ -90,7 +121,6 @@ public class ConnectionService {
                     }
                 }
                 case "sap_rfc" -> message = "SAP RFC 连接器需要扩展模块（SAP JCo），默认构建未包含";
-                case "sftp" -> message = "SFTP 连接器将在后续版本提供";
                 case "oracle", "mssql" -> message = "该 JDBC 驱动未包含在默认开源构建中，请使用扩展 profile";
                 default -> message = "不支持的连接类型: " + c.kind();
             }

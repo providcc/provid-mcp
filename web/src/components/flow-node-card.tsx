@@ -2,22 +2,92 @@ import { Handle, Position, type NodeProps } from "@xyflow/react";
 import {
   Bell,
   Braces,
+  Bug,
+  Cable,
+  CheckCheck,
   Clock3,
+  CloudDownload,
+  CloudUpload,
   Code2,
   Database,
+  Download,
   FileCode2,
+  FileText,
+  Filter,
   GitBranch,
   Globe,
+  HardDrive,
+  ListOrdered,
+  Mail,
+  Merge,
+  Network,
+  Package,
   Play,
+  PlayCircle,
   Plug,
+  Scissors,
+  Search,
+  Send,
   ShieldCheck,
+  Shuffle,
+  Sparkles,
+  Split,
+  StickyNote,
+  Terminal,
+  Timer,
   Undo2,
+  Upload,
   UserCheck,
+  Variable,
   Waypoints,
   Webhook,
+  Workflow,
   type LucideIcon,
 } from "lucide-react";
 import type { FlowNodeData } from "@/lib/flow-layout";
+
+const ICON_BY_NAME: Record<string, LucideIcon> = {
+  plug: Plug,
+  webhook: Webhook,
+  clock: Clock3,
+  globe: Globe,
+  "file-code": FileCode2,
+  bell: Bell,
+  mail: Mail,
+  database: Database,
+  "hard-drive": HardDrive,
+  braces: Braces,
+  search: Search,
+  cable: Cable,
+  download: Download,
+  upload: Upload,
+  "cloud-download": CloudDownload,
+  "cloud-upload": CloudUpload,
+  send: Send,
+  network: Network,
+  waypoints: Waypoints,
+  shuffle: Shuffle,
+  filter: Filter,
+  sparkles: Sparkles,
+  "file-text": FileText,
+  scissors: Scissors,
+  package: Package,
+  merge: Merge,
+  split: Split,
+  variable: Variable,
+  "check-check": CheckCheck,
+  code: Code2,
+  "sticky-note": StickyNote,
+  bug: Bug,
+  terminal: Terminal,
+  "git-branch": GitBranch,
+  "user-check": UserCheck,
+  "list-ordered": ListOrdered,
+  "play-circle": PlayCircle,
+  timer: Timer,
+  workflow: Workflow,
+  undo: Undo2,
+};
 
 const KIND_ICON: Record<string, LucideIcon> = {
   mcp_action: Plug,
@@ -43,6 +113,7 @@ const CATEGORY_COLOR: Record<string, string> = {
   connector: "bg-[var(--info-soft)] text-[var(--info)]",
   transform: "bg-[var(--warning-soft)] text-[var(--warning)]",
   control: "bg-[color-mix(in_oklab,oklch(0.58_0.2_12)_12%,transparent)] text-[oklch(0.58_0.2_12)]",
+  reliability: "bg-[color-mix(in_oklab,oklch(0.62_0.17_55)_14%,transparent)] text-[oklch(0.55_0.17_55)]",
 };
 
 const KIND_LABEL: Record<string, string> = {
@@ -64,10 +135,14 @@ const KIND_LABEL: Record<string, string> = {
   compensate: "失败补偿",
 };
 
+export function nodeIcon(icon?: string, kind?: string): LucideIcon {
+  return ICON_BY_NAME[icon ?? ""] ?? KIND_ICON[kind ?? ""] ?? Braces;
+}
+
 export function FlowNodeCard({ data, selected, isConnectable }: NodeProps) {
   const d = data as FlowNodeData;
   const terminal = d.end || d.category === "trigger";
-  const Icon = terminal ? Play : KIND_ICON[d.kind] ?? Braces;
+  const Icon = nodeIcon(d.icon, d.kind);
   const statusClass =
     d.status === "success" ? "border-[var(--success)]/60"
       : d.status === "failed" ? "border-destructive/60"
@@ -100,7 +175,7 @@ export function FlowNodeCard({ data, selected, isConnectable }: NodeProps) {
           <div className="min-w-0 flex-1">
             <div className="truncate text-[12px] font-medium leading-[1.25]" title={d.label}>{d.label}</div>
             <div className="mt-0.5 flex items-center gap-1 truncate text-[10px] leading-[1.2] text-muted-foreground" title={d.kind}>
-              <span className="truncate">{KIND_LABEL[d.kind] ?? d.kind}</span>
+              <span className="truncate">{d.kindLabel ?? KIND_LABEL[d.kind] ?? d.kind}</span>
               {d.status && d.status !== "idle" ? (
                 <span className={`size-1.5 shrink-0 rounded-full ${d.status === "success" ? "bg-[var(--success)]" : d.status === "failed" ? "bg-destructive" : "bg-[var(--info)]"}`} />
               ) : null}

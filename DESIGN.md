@@ -42,9 +42,9 @@ provid-mcp/
 
 - **平台**：`users`、`sessions`、`subjects`、`subject_action_grants`、`subject_import_grants`、`api_keys`、`oauth_grants`、`audit_logs`、`query_receipts`。
 - **数据域**：`state`（加密控制快照：数据源、数仓主体、绑定、目录同步状态）、`releases`、`release_upstreams`、`release_metrics`、`catalog_fts`、`grant_entries`、`lineage_nodes`、`lineage_edges`、`audit`。
-- **动作域**：`connections`、`flows`、`published_versions`、`executions`、`execution_guard`、`effect_log`、`idempotency_keys`、`approvals`、`import_templates`、`import_jobs`、`import_rows`、`import_owners`、`import_claims`。
+- **动作域**：`connections`、`flows`、`published_versions`、`executions`、`execution_guard`、`effect_log`、`idempotency_keys`、`approvals`、`async_waits`、`import_templates`、`import_jobs`、`import_rows`、`import_owners`、`import_claims`。
 
-启动恢复护栏：中断的 `RUNNING` 执行与 `PROCESSING` 审批标记为 `RECONCILE`，不自动重发外部副作用；缺少发布版本的已发布流程退回 `DRAFT`。
+启动恢复护栏：中断的 `RUNNING` 执行与 `PROCESSING` 审批标记为 `RECONCILE`，不自动重发外部副作用；`PROCESSING` 异步等待标记为 `FAILED`，执行已不在 `WAITING_CALLBACK` 的 `PENDING` 等待标记为 `CANCELLED`；缺少发布版本的已发布流程退回 `DRAFT`。
 
 ### 3.2 主密钥与信封
 
@@ -136,30 +136,40 @@ Action `SourceVerifier` 注入 `Queries` 并调用该方法，在预演、正式
 
 ### 7.1 Flow DSL 与发布策略
 
-`Dsl` 读取 `exposure.mcp`、工具名、风险等级、预演开关、幂等键表达式与输入 Schema；`FlowPolicy.validate` 检查：
+`Dsl` 读取 `exposure.mcp`、工具名、风险等级、预演开关、幂等键表达式与输入 Schema；`FlowPolicy.validate` 以 `NodeCatalog` 为唯一节点契约，检查：
 
 - 节点/连线结构、单入口、单活动分支、无环、全部节点可达；
-- 写入与自定义节点必须为已支持连接器（未实现连接器拒绝发布）；
-- `switch` 必须有两路互补标签；
-- SQL 与补偿 SQL 经 `SqlCommand.compile` 校验模板和绑定参数，补偿不得是无实际写入的备注；
-- `high_risk` 流程每条可达写路径都必须先经过 `approval` 节点。
+- 节点类型必须存在于 `NodeCatalog`（未知/拒绝类型返回 `CONNECTOR_NOT_IMPLEMENTED`），逐类型校验配置边界（SQL 写入 DML、表名/列标识符、数据查询静态 SQL、超时/大小/QoS/延时范围、变量定义等）；
+- 写入及外部节点所需连接与连接类型匹配，`http`/`file_upload` 等允许静态 URL 的节点需连接或静态 URL 之一；
+- `mock_response` / `debug_log` 为 `debugOnly`，发布时由 `FlowService` 拒绝（`DEBUG_NODE_NOT_PUBLISHABLE`），`requiresPlugin` 节点无可用插件时拒绝（`CONNECTOR_PLUGIN_REQUIRED`）；
+- `switch` 必须有两路互补标签；异常/失败/补偿标签必须与 `compensate` 目标成对出现；
+- SQL 与补偿 SQL 经 `SqlCommand.compile` 校验模板和绑定参数，写入 SQL 禁止 SELECT，补偿不得是无实际写入的备注；
+- `high_risk` 流程每条可达写路径都必须先经过 `approval` 节点；
+- `sub_process` 仅引用已发布子流程，递归收集子流程 DSL/连接/版本纳入计划摘要；校验禁止环、嵌套深度上限 2，且子流程不得含审批、异步等待、补偿或调试节点。
 
-发布时 `published_versions` 记录不可变 revision 与唯一工具名；编辑或 `PATCH /mcp` 设置会撤回版本回到草稿。`FlowService.plan` 计算版本摘要绑定当前 DSL 与连接配置快照。
+发布时 `published_versions` 记录不可变 revision 与唯一工具名；编辑或 `PATCH /mcp` 设置会撤回版本回到草稿。`FlowService.plan` 计算版本摘要绑定当前 DSL、连接配置与子流程发布快照。
 
-### 7.2 执行、审批与幂等
+### 7.2 执行、审批、异步回调与幂等
 
 `FlowEngine` 为确定性执行器：节点副作用前通过 `Effects.before` 写入 `effect_log(STARTED)`，确认后更新 `CONFIRMED`；HTTP 调用传递稳定操作号，结果异步或不确定时进入 `RECONCILE`。
 
+- 表达式上下文为 `input`、`last`、`steps` 与执行内 `vars`，由受限 `ExprEvaluator` 求值（比较、逻辑、路径读取、字符串拼接/模板），不执行任意脚本。
+- `sub_process` 在父执行内同步调用已发布子流程，子节点效果按 `父节点:` 前缀记录，子流程失败按节点失败处理；父流程重新发布/子流程重新发布通过 revision 摘要检测 `PLAN_CHANGED`。
+- `variable_set` 变量随节点输出保存，审批恢复与异步回调恢复时从既有步骤重建，仅对该次执行可见，不存在跨执行共享状态。
+- `async_queue` / `async_callback` 在正式执行写入 `async_waits`（令牌仅存 SHA-256 摘要），返回 `WAITING_CALLBACK` 并一次性回执令牌、回调路径与过期时间；`POST /api/action/callbacks/{token}` 抢占后恢复执行，重复使用、过期、伪造令牌与版本/权限变化均拒绝。
+- `delay` 为 0–30000ms 的有界同步等待（预演跳过实际睡眠），不创建并行分支。
 - `execution_guard` 以 `(flow, subject, operation_id)` 唯一约束抢占，保存主体、原 keyId、revision、输入摘要、追踪号。
 - `idempotency_keys` 与 `execution_guard` 保证相同操作号相同输入回放原执行，输入/版本变化返回冲突；并发提交只创建一次执行。
 - 高风险动作在 `approvals` 表生成 `PENDING` 审批单；批准/驳回用条件更新原子抢占，并发批准只有一个成功。
-- 批准恢复前 `recheck` 重新解析密钥权限、确认主体未变、重新计算流程/输入计划摘要并执行来源核验；连接在快照中固定，配置变化返回 `PLAN_CHANGED`。
+- 批准恢复前 `recheck` 重新解析密钥权限、确认主体未变、重新计算流程/输入计划摘要并执行来源核验；连接在快照中固定，配置变化返回 `PLAN_CHANGED`。异步回调恢复同样重新校验计划、密钥权限与来源。
 - 正式写入拒绝控制台重放；`RECONCILE` 明确提示人工核对。
 
-### 7.3 连接、SQL 与导入
+### 7.3 连接、SQL、协议节点与导入
 
-- `ConnectionRepository` 只存脱敏视图，凭据使用 AAD 绑定到连接 ID 的加密信封；创建/更新后状态为未验证，`ConnectionService.test` 对可达类型执行探测并更新状态。
-- 动作 SQL 节点和补偿通过 `SqlCommand` 固定模板与 `PreparedStatement` 类型绑定（`BigDecimal`、`NULL`、含引号文本原样传递），仅接受声明模板与受限占位；默认期望影响一行，数量不符回滚事务。
+- `ConnectionRepository` 只存脱敏视图，凭据与连接 `options` 使用 AAD 绑定到连接 ID 的加密信封保存；创建/更新后状态为未验证，`ConnectionService.test` 对 HTTP/JDBC/TCP 及协议端口可达性执行探测并更新状态。
+- 动作 SQL 节点和补偿通过 `SqlCommand` 固定模板与 `PreparedStatement` 类型绑定（`BigDecimal`、`NULL`、含引号文本原样传递），仅接受声明模板与受限占位；默认期望影响一行，数量不符回滚事务。`jdbc_write` 按校验过的表名/列名构造参数化 INSERT，支持单行或最多 500 行批量并在同一事务内校验行数。
+- `data_query` 通过 `DataQueryService`（`DataQueryGateway`）以执行主体调用数据域 `Queries.run_select`；拒绝含模板/分号的静态 SQL，控制台管理员无业务主体授权时拒绝。
+- 协议节点：TCP（JDK Socket）、SFTP（JSch）、FTP（Commons Net）、HTTP 文件上传/下载、SMTP（Jakarta Mail）、Kafka 幂等生产者、RabbitMQ 发布确认、RocketMQ、Paho MQTT、JMS（JNDI 连接选项）；`dubbo` 等通过 `ConnectorPlugin` SPI 的 `ServiceLoader` 加载，插件不可用时目录标记 `available=false` 且发布校验拒绝。所有协议调用有超时与读写大小上限，不自动重试业务消息。
 - 文件导入在 `ImportService` 内存缓存预览 30 分钟，绑定 `subject|keyId` 与模板权限；`AttachmentReader` 仅允许可信 HTTPS 主机的 443 端口、不跟随跳转、限制大小；CSV/XLSX/XLS 解析后校验必填/数字/日期与表头；批次与明细共享同一 SQLite 事务，`import_claims` 保证同一预览幂等，保留文件行号。
 
 ## 8. 控制台设计（shadcn/ui）
@@ -168,7 +178,8 @@ Action `SourceVerifier` 注入 `Queries` 并调用该方法，在预演、正式
 - **组件**：`src/components/ui/` 维护 shadcn New York 风格组件（button、card、input、label、textarea、select、dialog、sheet、tabs、switch、table、badge、separator、dropdown-menu），全部基于 Radix 原语与 `cva` 变体。旧仓库手写大样式表与 Ant Design 不再存在。
 - **布局**：`AppShell` 提供桌面常驻侧栏、移动端 Sheet 抽屉、顶部栏、快速导航命令面板、主题与用户菜单；侧栏按概览/身份/数据/动作/治理分组，并显示待审批角标。
 - **页面**：16 个导航页面、横向流程编辑器、登录页与 OAuth 授权确认页覆盖统一 API；数据表格、弹窗、抽屉、开关、下拉选择、JSON 详情与 Toast 通知均使用统一组件。
-- **流程编辑器**：横向最长路径布局（`lib/flow-layout.ts`），160×62 节点卡片与 76×34 开始/结束胶囊；节点库、横向整理、配置面板 JSON 编辑、MCP 设置、来源核验配置、预演/运行与节点追踪；拖动位置与连线保存到 DSL。
+- **流程编辑器**：横向最长路径布局（`lib/flow-layout.ts`），160×62 节点卡片与 76×34 开始/结束胶囊；节点库由 `GET /api/action/node-catalog` 动态生成并默认展开。仅支持拖拽添加：拖到画布空白处按落点创建节点，拖到已有连线上会移除原连线、在落点插入节点并生成 `上游→新节点→下游` 两条连线（保留分支标签；补偿/异常边不拆线）。配置面板依据目录 `configSchema` 渲染快捷字段并保留 JSON 编辑，展示 `debugOnly` 与插件可用性徽标；另有横向整理、MCP 设置、来源核验配置、预演/运行、`WAITING_CALLBACK` 回调令牌/路径展示与节点追踪；拖动位置与连线保存到 DSL。
+- **执行记录**：支持 `WAITING_APPROVAL` 与 `WAITING_CALLBACK` 状态筛选，详情展示步骤追踪、副作用记录与回调等待提示。
 - **血缘图谱**：`@xyflow/react` 渲染已发布同源或实库拓扑子图，自动分层、小地图、控件、关系标签与节点详情。
 
 ## 9. 部署与运维

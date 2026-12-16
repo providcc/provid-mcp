@@ -173,6 +173,7 @@ const statusMap: Record<string, { label: string; variant: BadgeProps["variant"] 
   RUNNING: { label: "运行中", variant: "info" },
   FAILED: { label: "失败", variant: "destructive" },
   WAITING_APPROVAL: { label: "待审批", variant: "warning" },
+  WAITING_CALLBACK: { label: "待回调", variant: "warning" },
   PENDING: { label: "待审批", variant: "warning" },
   APPROVED: { label: "已批准", variant: "success" },
   REJECTED: { label: "已驳回", variant: "destructive" },

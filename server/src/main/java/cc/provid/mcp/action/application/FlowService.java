@@ -2,10 +2,15 @@ package cc.provid.mcp.action.application;
 
 import cc.provid.mcp.platform.Crypto;
 import cc.provid.mcp.action.core.FlowPolicy;
+import cc.provid.mcp.action.core.NodeCatalog;
+import cc.provid.mcp.action.core.NodeSpec;
+import cc.provid.mcp.action.core.Dsl.NodeDef;
+import cc.provid.mcp.action.infra.ConnectorPluginRegistry;
 import cc.provid.mcp.platform.Caller;
 import cc.provid.mcp.platform.TokenService;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
+import java.util.HashSet;
 import java.util.Set;
 import java.util.UUID;
 import cc.provid.mcp.action.core.Dsl;
@@ -20,6 +25,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataAccessException;
 import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -46,12 +52,20 @@ public class FlowService {
     private final TokenService tokens;
     private final SourceVerifier sources;
     private final TransactionTemplate tx;
+    private final SubflowResolver subflows;
+    private final ConnectorPluginRegistry plugins;
+    private final String publicUrl;
 
     public FlowService(JdbcTemplate jdbc, ObjectMapper json, FlowEngine engine,
-                       TokenService tokens, SourceVerifier sources, TransactionTemplate tx) {
+                       TokenService tokens, SourceVerifier sources, TransactionTemplate tx,
+                       SubflowResolver subflows, ConnectorPluginRegistry plugins,
+                       @Value("${provid-mcp.public-url:http://localhost:8080}") String publicUrl) {
         this.tokens = tokens;
         this.sources = sources;
         this.tx = tx;
+        this.subflows = subflows;
+        this.plugins = plugins;
+        this.publicUrl = publicUrl.endsWith("/") ? publicUrl.substring(0, publicUrl.length() - 1) : publicUrl;
         this.jdbc = jdbc;
         this.json = json;
         this.engine = engine;
@@ -160,7 +174,9 @@ public class FlowService {
         jdbc.update("DELETE FROM published_versions WHERE flow_id=?",id);
         if ("PUBLISHED".equals(status)) {
             FlowPolicy.validate(dsl,Dsl.riskTier(dsl,"guarded_write"));
-            engine.snapshot(dsl);
+            validatePluginNodes(dsl);
+            var publishedConnections = new java.util.TreeMap<>(engine.snapshot(dsl));
+            collectSubflows(id, dsl, publishedConnections, new java.util.TreeMap<>(), new HashSet<>(), 0);
             if (dsl.has("dataSource")) {
                 var config = dsl.get("dataSource");
                 for (String k: List.of("service","dataset","field","inputField"))
@@ -352,10 +368,62 @@ public class FlowService {
 
     private Plan plan(FlowRecord f, boolean dry) {
         FlowPolicy.validate(f.dsl(),f.riskTier());
-        var connections = engine.snapshot(f.dsl());
+        var connections = new java.util.TreeMap<>(engine.snapshot(f.dsl()));
+        var revisions = new java.util.TreeMap<String,String>();
+        collectSubflows(f.id(), f.dsl(), connections, revisions, new HashSet<>(), 0);
         var versions = jdbc.queryForList("SELECT revision FROM published_versions WHERE flow_id=?",String.class,f.id());
         if (!dry && (!"PUBLISHED".equals(f.status()) || versions.isEmpty())) throw new Problem(409,"UNPUBLISHED");
-        return new Plan(f,digest(List.of(versions,f.dsl(),connections)),connections);
+        return new Plan(f,digest(List.of(versions,f.dsl(),connections,revisions)),connections);
+    }
+
+    private void validatePluginNodes(JsonNode dsl) {
+        for (NodeDef n : Dsl.nodes(dsl)) {
+            NodeSpec spec = NodeCatalog.require(n.kind());
+            if (spec.debugOnly())
+                throw new Problem(422, "DEBUG_NODE_NOT_PUBLISHABLE", "调试节点不能发布: " + n.kind());
+            if (spec.requiresPlugin() && !plugins.available(n.kind()))
+                throw new Problem(422, "CONNECTOR_PLUGIN_REQUIRED",
+                        "节点 " + n.kind() + " 需要安装连接器插件");
+        }
+    }
+
+    private void collectSubflows(String parentFlowId, JsonNode dsl,
+                                 java.util.Map<String, cc.provid.mcp.action.infra.ConnectionRepository.ConnectionRecord> connections,
+                                 java.util.Map<String,String> revisions, Set<String> stack, int depth) {
+        for (NodeDef n : Dsl.nodes(dsl)) {
+            if (!"sub_process".equals(n.kind())) continue;
+            String target = n.config() == null ? "" : n.config().path("flowId").asText("");
+            if (target.isBlank()) throw new Problem(422, "INVALID_SUBFLOW", "子流程节点缺少 flowId");
+            if (target.equals(parentFlowId) || stack.contains(target))
+                throw new Problem(422, "SUBFLOW_CYCLE", "子流程存在循环调用: " + target);
+            if (depth >= 2) throw new Problem(422, "SUBFLOW_DEPTH_EXCEEDED", "子流程嵌套超过最大深度");
+            SubflowResolver.Resolved resolved = subflows.resolve(target);
+            FlowPolicy.validate(resolved.dsl(), resolved.riskTier());
+            validatePluginNodes(resolved.dsl());
+            rejectSubflowNodes(resolved.dsl());
+            revisions.put(target, resolved.revision());
+            for (var e : engine.snapshot(resolved.dsl()).entrySet()) {
+                var existing = connections.get(e.getKey());
+                if (existing != null && !existing.equals(e.getValue()))
+                    throw new Problem(422, "SUBFLOW_CONNECTION_CONFLICT", "子流程连接配置冲突: " + e.getKey());
+                connections.put(e.getKey(), e.getValue());
+            }
+            stack.add(target);
+            try {
+                collectSubflows(target, resolved.dsl(), connections, revisions, stack, depth + 1);
+            } finally {
+                stack.remove(target);
+            }
+        }
+    }
+
+    private static void rejectSubflowNodes(JsonNode dsl) {
+        for (NodeDef n : Dsl.nodes(dsl)) {
+            if (Set.of("approval", "async_queue", "async_callback", "compensate").contains(n.kind())
+                    || NodeCatalog.isDebugOnly(n.kind()))
+                throw new Problem(422, "SUBPROCESS_UNSUPPORTED",
+                        "子流程不能包含审批、异步等待、补偿或调试节点: " + n.kind());
+        }
     }
 
     private void recheck(Guard g, Map<String,Object> input) {
@@ -371,16 +439,27 @@ public class FlowService {
     }
 
     private FlowEngine executor(Plan plan, Guard g, Map<String,Object> input) {
-        return engine.scoped(plan.connections(),new FlowEngine.Effects() {
+        return engine.scoped(plan.connections(), new FlowEngine.Effects() {
             public void before(String node) {
-                recheck(g,input);
-                jdbc.update("INSERT INTO effect_log(execution_id,node_id,state) VALUES(?,?,'STARTED')",g.id(),node);
+                recheck(g, input);
+                jdbc.update("INSERT INTO effect_log(execution_id,node_id,state) VALUES(?,?,'STARTED')", g.id(), node);
             }
             public void confirmed(String node) {
-                jdbc.update("UPDATE effect_log SET state='CONFIRMED' WHERE execution_id=? AND node_id=?",g.id(),node);
+                jdbc.update("UPDATE effect_log SET state='CONFIRMED' WHERE execution_id=? AND node_id=?", g.id(), node);
             }
-            public String operation() { return digest(List.of(g.subject(),g.flowId(),g.operation())); }
-        });
+            public String operation() { return digest(List.of(g.subject(), g.flowId(), g.operation())); }
+            public FlowEngine.WaitTicket wait(String nodeId, String kind, int ttlSec) {
+                String token = "cb_" + Crypto.randomToken(27);
+                String hash = Crypto.sha256Hex(token);
+                int ttl = Math.max(10, Math.min(86400, ttlSec));
+                long expires = Instant.now().getEpochSecond() + ttl;
+                jdbc.update("""
+                        INSERT INTO async_waits(token_hash,execution_id,flow_id,node_id,kind,status,expires,created_at)
+                        VALUES(?,?,?,?,?,'PENDING',?,?)
+                        """, hash, g.id(), g.flowId(), nodeId, kind, expires, now());
+                return new FlowEngine.WaitTicket(token, expires, publicUrl + "/api/action/callbacks/" + token);
+            }
+        }, g.subject());
     }
 
     public Map<String,Object> run(String id,Map<String,Object> input,boolean dry,
@@ -458,16 +537,19 @@ public class FlowService {
                                       long elapsed,String resolved,String actor) {
         var f = plan.flow();
         boolean gate = result.pending()!=null;
-        boolean wait = gate && !dry;
+        boolean approvalWait = gate && !dry;
+        boolean callbackWait = result.pendingWait()!=null && !dry;
+        boolean wait = approvalWait || callbackWait;
         boolean uncertain = "FAILED".equals(result.status()) &&
                 jdbc.queryForObject("SELECT count(*) FROM effect_log WHERE execution_id=?",Integer.class,g.id())>0;
-        String status = uncertain ? "RECONCILE" : gate && dry ? "SUCCESS" : result.status();
-        String approval = wait ? "apr_"+Crypto.randomToken(18) : null;
+        String status = uncertain ? "RECONCILE" : (gate && dry) ? "SUCCESS"
+                : callbackWait ? "WAITING_CALLBACK" : result.status();
+        String approval = approvalWait ? "apr_"+Crypto.randomToken(18) : null;
         tx.executeWithoutResult(t -> {
             if (resolved!=null)
                 jdbc.update("UPDATE approvals SET status='APPROVED',resolved_at=?,resolved_by=? WHERE id=? AND status='PROCESSING'",
                         now(),actor,resolved);
-            if (wait) {
+            if (approvalWait) {
                 var p = result.pending();
                 var review = new LinkedHashMap<String,Object>(p.dryRunDiff());
                 review.put("traceId",g.trace());
@@ -503,8 +585,15 @@ public class FlowService {
         });
         var view = executionView(g.id());
         view.put("approvalRequired",gate);
-        if (wait) view.put("approvalId",approval);
+        if (approvalWait) view.put("approvalId",approval);
         if (dry && gate) view.put("dryRunSummary",result.pending());
+        if (callbackWait && result.pendingWait()!=null) {
+            view.put("waitingCallback", true);
+            view.put("callbackToken", result.pendingWait().token());
+            view.put("callbackPath", result.pendingWait().callbackPath());
+            view.put("waitExpiresAt", result.pendingWait().expiresAt());
+            view.put("waitKind", result.pendingWait().kind());
+        }
         if (dry) view.put("plannedSteps",Dsl.nodes(f.dsl()).stream()
                 .filter(n -> FlowPolicy.effect(n.kind()) && !"compensate".equals(n.kind()))
                 .map(n -> Map.of("kind",n.kind(),"label",n.label())).toList());
@@ -643,6 +732,81 @@ public class FlowService {
                 Map.of("decision","approved","approvedBy",actor),false,f.riskTier());
         return finish(plan,g,result,str(ap.get("client_source")),false,
                 ((Number)exec.get("duration_ms")).longValue(),approvalId,actor);
+    }
+
+    public Map<String,Object> resumeCallback(String token, Map<String,Object> payload) {
+        if (token == null || token.isBlank()) throw new Problem(404, "CALLBACK_NOT_FOUND", "回调令牌无效");
+        String hash = Crypto.sha256Hex(token);
+        long epoch = Instant.now().getEpochSecond();
+        var rows = jdbc.queryForList("SELECT * FROM async_waits WHERE token_hash=?", hash);
+        if (rows.isEmpty()) throw new Problem(404, "CALLBACK_NOT_FOUND", "回调令牌无效");
+        var waitRow = rows.getFirst();
+        String waitStatus = str(waitRow.get("status"));
+        if (!"PENDING".equals(waitStatus)) throw new Problem(409, "CALLBACK_USED", "回调令牌已使用或已失效");
+        long expires = ((Number) waitRow.get("expires")).longValue();
+        if (expires <= epoch) {
+            jdbc.update("UPDATE async_waits SET status='EXPIRED', completed_at=? WHERE token_hash=? AND status='PENDING'", now(), hash);
+            throw new Problem(410, "CALLBACK_EXPIRED", "回调令牌已过期");
+        }
+        String execId = str(waitRow.get("execution_id"));
+        String nodeId = str(waitRow.get("node_id"));
+        var execRows = jdbc.queryForList("SELECT * FROM executions WHERE id=?", execId);
+        if (execRows.isEmpty()) throw new Problem(404, "EXECUTION_NOT_FOUND");
+        var exec = execRows.getFirst();
+        if (!"WAITING_CALLBACK".equals(str(exec.get("status"))))
+            throw new Problem(409, "EXECUTION_NOT_WAITING", "执行当前不在等待回调状态");
+        var g = guard(execId);
+        var input = parseMap(str(exec.get("input_json")));
+        var priorSteps = parseSteps(str(exec.get("steps_json")));
+        var f = requireFlow(g.flowId());
+        var plan = plan(f, false);
+        if (!g.version().equals(plan.version())) throw new Problem(409, "PLAN_CHANGED");
+        recheck(g, input);
+        Map<String,Object> safePayload = payload == null ? new LinkedHashMap<>() : new LinkedHashMap<>(payload);
+        tx.executeWithoutResult(t -> {
+            int updatedWait = jdbc.update(
+                    "UPDATE async_waits SET status='PROCESSING' WHERE token_hash=? AND status='PENDING' AND expires>?",
+                    hash, epoch);
+            if (updatedWait != 1) throw new Problem(409, "CALLBACK_USED", "回调令牌已使用");
+            int updatedExec = jdbc.update("UPDATE executions SET status='RUNNING' WHERE id=? AND status='WAITING_CALLBACK'", execId);
+            if (updatedExec != 1) throw new Problem(409, "EXECUTION_NOT_WAITING");
+        });
+        try {
+            long elapsed = exec.get("duration_ms") instanceof Number n ? n.longValue() : 0L;
+            var result = executor(plan, g, input).resumeWait(f.dsl(), input, priorSteps, nodeId, safePayload, false, f.riskTier());
+            var view = finish(plan, g, result, str(exec.get("trigger_source")), false, elapsed, null, "callback");
+            jdbc.update("UPDATE async_waits SET status='COMPLETED', completed_at=? WHERE token_hash=?", now(), hash);
+            return callbackReceipt(view);
+        } catch (RuntimeException e) {
+            String msg = e instanceof Problem p ? p.getMessage() : str(e.getMessage());
+            jdbc.update("UPDATE executions SET status='RECONCILE', error=?, finished_at=? WHERE id=? AND status='RUNNING'",
+                    msg, now(), execId);
+            jdbc.update("UPDATE async_waits SET status='FAILED', completed_at=? WHERE token_hash=?", now(), hash);
+            throw e;
+        }
+    }
+
+    private Map<String,Object> callbackReceipt(Map<String,Object> view) {
+        Map<String,Object> out = new LinkedHashMap<>();
+        Object status = view.get("status");
+        out.put("ok", !Set.of("FAILED", "RECONCILE").contains(str(status)));
+        out.put("executionId", view.get("executionId"));
+        out.put("status", status);
+        for (String k : List.of("approvalRequired", "approvalId", "waitingCallback", "callbackToken",
+                "callbackPath", "waitExpiresAt", "waitKind", "error")) {
+            if (view.get(k) != null) out.put(k, view.get(k));
+        }
+        return out;
+    }
+
+    public Map<String,Object> asyncWaits() {
+        List<Map<String,Object>> items = jdbc.queryForList("""
+                SELECT w.execution_id,w.flow_id,w.node_id,w.kind,w.status,w.expires,w.created_at,w.completed_at,
+                       e.flow_name,e.status AS execution_status
+                FROM async_waits w LEFT JOIN executions e ON e.id=w.execution_id
+                ORDER BY w.created_at DESC LIMIT 200
+                """);
+        return Map.of("items", items);
     }
 
     /* ------------------------------------------------------------------ */
