@@ -14,6 +14,8 @@ import {
 import {
   ArrowLeft,
   Braces,
+  ChevronDown,
+  ChevronRight,
   FlaskConical,
   GripVertical,
   LayoutPanelLeft,
@@ -74,14 +76,71 @@ import type {
 const NODE_DRAG_TYPE = "application/x-provid-node-kind";
 const EDGE_DROP_THRESHOLD = 32;
 const ERROR_EDGE_LABEL = /(异常|失败|补偿|error|fail)/i;
-const CATEGORY_TITLES: Record<string, string> = {
-  trigger: "入口触发",
-  connector: "系统连接",
-  transform: "映射与转换",
-  control: "控制与异步",
-  reliability: "可靠性与补偿",
-};
-const CATEGORY_ORDER = ["trigger", "connector", "transform", "control", "reliability"];
+const PALETTE_SECTIONS: { key: string; title: string; kinds: string[]; defaultOpen: boolean }[] = [
+  {
+    key: "entry",
+    title: "入口触发",
+    defaultOpen: true,
+    kinds: ["mcp_action", "webhook", "schedule"],
+  },
+  {
+    key: "common-connectors",
+    title: "常用连接与写入",
+    defaultOpen: true,
+    kinds: ["http", "data_query", "postgres", "mysql", "doris", "jdbc_write", "sql_execute", "im_bot", "email_send"],
+  },
+  {
+    key: "common-flow",
+    title: "常用转换与控制",
+    defaultOpen: true,
+    kinds: ["mapping", "template_render", "switch", "approval", "sub_process"],
+  },
+  {
+    key: "more-transform",
+    title: "更多转换",
+    defaultOpen: false,
+    kinds: [
+      "field_value_map", "data_filter", "data_transform", "response_crop", "return_data",
+      "data_merge", "data_split", "variable_set", "schema_validate", "xml_json", "script",
+    ],
+  },
+  {
+    key: "file-transfer",
+    title: "文件传输",
+    defaultOpen: false,
+    kinds: ["file_download", "file_upload", "sftp_read", "sftp_write", "ftp_read", "ftp_write"],
+  },
+  {
+    key: "messaging",
+    title: "消息队列",
+    defaultOpen: false,
+    kinds: ["kafka_send", "rabbitmq_send", "rocketmq_send", "mqtt_send", "jms_send"],
+  },
+  {
+    key: "protocols",
+    title: "外部协议与扩展",
+    defaultOpen: false,
+    kinds: ["soap", "tcp", "dubbo"],
+  },
+  {
+    key: "async",
+    title: "异步与延时",
+    defaultOpen: false,
+    kinds: ["async_queue", "async_callback", "delay"],
+  },
+  {
+    key: "debug",
+    title: "调试与说明",
+    defaultOpen: false,
+    kinds: ["note", "mock_response", "debug_log"],
+  },
+  {
+    key: "reliability",
+    title: "可靠性",
+    defaultOpen: false,
+    kinds: ["compensate"],
+  },
+];
 
 const edgeDefaults = {
   type: "smoothstep",
@@ -189,6 +248,9 @@ function StudioWorkspace({
   const [configError, setConfigError] = useState("");
   const [draggingKind, setDraggingKind] = useState<string | null>(null);
   const [dropHover, setDropHover] = useState(false);
+  const [openGroups, setOpenGroups] = useState<Set<string>>(() =>
+    new Set(PALETTE_SECTIONS.filter((section) => section.defaultOpen).map((section) => section.key)),
+  );
   const [dataSourceText, setDataSourceText] = useState(() =>
     flow.dsl.dataSource ? JSON.stringify(flow.dsl.dataSource, null, 2) : "",
   );
@@ -207,19 +269,29 @@ function StudioWorkspace({
   const catalogByKind = useMemo(() => new Map(catalog.nodes.map((n) => [n.kind, n])), [catalog]);
   const selectedItem = selectedNode ? catalogByKind.get(selectedNode.data.kind) : undefined;
   const paletteGroups = useMemo(() => {
-    const ordered = catalog.categories?.length ? catalog.categories : CATEGORY_ORDER;
-    const groups = ordered
-      .map((category) => ({
-        key: category,
-        title: CATEGORY_TITLES[category] ?? category,
-        items: catalog.nodes.filter((n) => n.category === category),
-      }))
-      .filter((g) => g.items.length > 0);
-    const covered = new Set(ordered);
-    const rest = catalog.nodes.filter((n) => !covered.has(String(n.category)));
-    if (rest.length) groups.push({ key: "other", title: "其他", items: rest });
+    const used = new Set<string>();
+    const groups = PALETTE_SECTIONS.map((section) => {
+      const items: NodeCatalogItem[] = [];
+      for (const kind of section.kinds) {
+        const item = catalogByKind.get(kind);
+        if (!item || used.has(item.kind)) continue;
+        used.add(item.kind);
+        items.push(item);
+      }
+      return { key: section.key, title: section.title, defaultOpen: section.defaultOpen, items };
+    }).filter((group) => group.items.length > 0);
+    const rest = catalog.nodes.filter((item) => !used.has(item.kind));
+    if (rest.length) groups.push({ key: "other", title: "其他节点", defaultOpen: false, items: rest });
     return groups;
-  }, [catalog]);
+  }, [catalog, catalogByKind]);
+  const toggleGroup = useCallback((key: string) => {
+    setOpenGroups((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  }, []);
   const schemaEntries = useMemo(() => {
     const props = selectedItem?.configSchema?.properties ?? {};
     return Object.entries(props).filter(([, def]) =>
@@ -516,57 +588,83 @@ function StudioWorkspace({
                 <X className="size-3.5" />
               </button>
             </div>
-            <div className="flex-1 space-y-3 overflow-y-auto p-2.5">
-              {paletteGroups.map((group) => (
-                <div key={group.key}>
-                  <div className="mb-1 px-1 text-[10px] font-medium text-muted-foreground">{group.title}</div>
-                  <div className="space-y-1">
-                    {group.items.map((item) => {
-                      const Icon = nodeIcon(item.icon, item.kind);
-                      const blocked = !item.available;
-                      return (
-                        <div
-                          key={item.kind}
-                          data-node-kind={item.kind}
-                          draggable={!blocked}
-                          onDragStart={(e) => {
-                            if (blocked) {
-                              e.preventDefault();
-                              return;
-                            }
-                            e.dataTransfer.setData(NODE_DRAG_TYPE, item.kind);
-                            e.dataTransfer.setData("text/plain", item.kind);
-                            e.dataTransfer.effectAllowed = "copy";
-                            setDraggingKind(item.kind);
-                          }}
-                          onDragEnd={() => {
-                            setDraggingKind(null);
-                            setDropHover(false);
-                          }}
-                          title={[item.description, ...(item.hints ?? [])].filter(Boolean).join("\n")}
-                          aria-disabled={blocked}
-                          className={`group flex select-none items-center gap-1.5 rounded-md border px-2 py-1.5 text-[11px] transition-colors ${
-                            blocked
-                              ? "cursor-not-allowed border-border bg-muted/30 text-muted-foreground/70"
-                              : "cursor-grab border-border bg-card hover:border-primary/40 hover:bg-primary/5 active:cursor-grabbing"
-                          } ${draggingKind === item.kind ? "border-primary/50 bg-primary/10" : ""}`}
-                        >
-                          <Icon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-                          <span className="min-w-0 flex-1 truncate">{item.title}</span>
-                          {item.debugOnly ? (
-                            <span title="仅草稿/预演可用，发布时拒绝" className="shrink-0 rounded border border-[var(--warning)]/30 bg-[var(--warning-soft)] px-1 text-[9px] leading-4 text-[var(--warning)]">草稿</span>
-                          ) : null}
-                          {blocked ? (
-                            <span title="需要安装连接器插件" className="flex shrink-0 items-center gap-0.5 text-[9px]"><LockKeyhole className="size-2.5" />需插件</span>
-                          ) : (
-                            <GripVertical className="size-3 shrink-0 text-muted-foreground/40 group-hover:text-muted-foreground" aria-hidden="true" />
-                          )}
-                        </div>
-                      );
-                    })}
+            <div className="flex-1 space-y-1.5 overflow-y-auto p-2.5">
+              {paletteGroups.map((group, groupIndex) => {
+                const open = openGroups.has(group.key);
+                const previousDefaultOpen = groupIndex > 0 ? paletteGroups[groupIndex - 1].defaultOpen : true;
+                return (
+                  <div key={group.key}>
+                    {!group.defaultOpen && previousDefaultOpen ? (
+                      <div className="mb-1 mt-2 flex items-center gap-2 px-1 text-[9px] font-medium tracking-wide text-muted-foreground/70">
+                        <span className="h-px flex-1 bg-border" />
+                        更多节点
+                        <span className="h-px flex-1 bg-border" />
+                      </div>
+                    ) : null}
+                    <button
+                      type="button"
+                      data-palette-group={group.key}
+                      data-open={open ? "true" : "false"}
+                      aria-expanded={open}
+                      onClick={() => toggleGroup(group.key)}
+                      className="flex w-full items-center justify-between gap-2 rounded px-1 py-1 text-left text-[10px] font-medium text-muted-foreground transition-colors hover:bg-secondary/60 hover:text-foreground"
+                    >
+                      <span className="flex min-w-0 items-center gap-1">
+                        {open ? <ChevronDown className="size-3 shrink-0" aria-hidden="true" /> : <ChevronRight className="size-3 shrink-0" aria-hidden="true" />}
+                        <span className="truncate">{group.title}</span>
+                      </span>
+                      <span className="shrink-0 text-[9px] font-normal tabular-nums text-muted-foreground/70">{group.items.length}</span>
+                    </button>
+                    {open ? (
+                      <div className="mt-1 space-y-1">
+                        {group.items.map((item) => {
+                          const Icon = nodeIcon(item.icon, item.kind);
+                          const blocked = !item.available;
+                          return (
+                            <div
+                              key={item.kind}
+                              data-node-kind={item.kind}
+                              draggable={!blocked}
+                              onDragStart={(e) => {
+                                if (blocked) {
+                                  e.preventDefault();
+                                  return;
+                                }
+                                e.dataTransfer.setData(NODE_DRAG_TYPE, item.kind);
+                                e.dataTransfer.setData("text/plain", item.kind);
+                                e.dataTransfer.effectAllowed = "copy";
+                                setDraggingKind(item.kind);
+                              }}
+                              onDragEnd={() => {
+                                setDraggingKind(null);
+                                setDropHover(false);
+                              }}
+                              title={[item.description, ...(item.hints ?? [])].filter(Boolean).join("\n")}
+                              aria-disabled={blocked}
+                              className={`group flex select-none items-center gap-1.5 rounded-md border px-2 py-1 text-[11px] transition-colors ${
+                                blocked
+                                  ? "cursor-not-allowed border-border bg-muted/30 text-muted-foreground/70"
+                                  : "cursor-grab border-border bg-card hover:border-primary/40 hover:bg-primary/5 active:cursor-grabbing"
+                              } ${draggingKind === item.kind ? "border-primary/50 bg-primary/10" : ""}`}
+                            >
+                              <Icon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                              <span className="min-w-0 flex-1 truncate">{item.title}</span>
+                              {item.debugOnly ? (
+                                <span title="仅草稿/预演可用，发布时拒绝" className="shrink-0 rounded border border-[var(--warning)]/30 bg-[var(--warning-soft)] px-1 text-[9px] leading-4 text-[var(--warning)]">草稿</span>
+                              ) : null}
+                              {blocked ? (
+                                <span title="需要安装连接器插件" className="flex shrink-0 items-center gap-0.5 text-[9px]"><LockKeyhole className="size-2.5" />需插件</span>
+                              ) : (
+                                <GripVertical className="size-3 shrink-0 text-muted-foreground/40 group-hover:text-muted-foreground" aria-hidden="true" />
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : null}
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
             <div className="border-t border-border px-3 py-2 text-[10px] leading-relaxed text-muted-foreground">
               拖拽节点到画布空白处添加；拖到已有连线上会插入并自动连接两端。从节点右侧连接点拖到目标节点可建立连线。

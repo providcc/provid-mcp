@@ -178,7 +178,7 @@ Action `SourceVerifier` 注入 `Queries` 并调用该方法，在预演、正式
 - **组件**：`src/components/ui/` 维护 shadcn New York 风格组件（button、card、input、label、textarea、select、dialog、sheet、tabs、switch、table、badge、separator、dropdown-menu），全部基于 Radix 原语与 `cva` 变体。旧仓库手写大样式表与 Ant Design 不再存在。
 - **布局**：`AppShell` 提供桌面常驻侧栏、移动端 Sheet 抽屉、顶部栏、快速导航命令面板、主题与用户菜单；侧栏按概览/身份/数据/动作/治理分组，并显示待审批角标。
 - **页面**：16 个导航页面、横向流程编辑器、登录页与 OAuth 授权确认页覆盖统一 API；数据表格、弹窗、抽屉、开关、下拉选择、JSON 详情与 Toast 通知均使用统一组件。
-- **流程编辑器**：横向最长路径布局（`lib/flow-layout.ts`），160×62 节点卡片与 76×34 开始/结束胶囊；节点库由 `GET /api/action/node-catalog` 动态生成并默认展开。仅支持拖拽添加：拖到画布空白处按落点创建节点，拖到已有连线上会移除原连线、在落点插入节点并生成 `上游→新节点→下游` 两条连线（保留分支标签；补偿/异常边不拆线）。配置面板依据目录 `configSchema` 渲染快捷字段并保留 JSON 编辑，展示 `debugOnly` 与插件可用性徽标；另有横向整理、MCP 设置、来源核验配置、预演/运行、`WAITING_CALLBACK` 回调令牌/路径展示与节点追踪；拖动位置与连线保存到 DSL。
+- **流程编辑器**：横向最长路径布局（`lib/flow-layout.ts`），160×62 节点卡片与 76×34 开始/结束胶囊；节点库由 `GET /api/action/node-catalog` 动态生成并默认展开，按常用分组与「更多节点」分组折叠（入口触发、常用连接与写入、常用转换与控制默认展开；其余分组默认收起）。仅支持拖拽添加：拖到画布空白处按落点创建节点，拖到已有连线上会移除原连线、在落点插入节点并生成 `上游→新节点→下游` 两条连线（保留分支标签；补偿/异常边不拆线）。配置面板依据目录 `configSchema` 渲染快捷字段并保留 JSON 编辑，展示 `debugOnly` 与插件可用性徽标；另有横向整理、MCP 设置、来源核验配置、预演/运行、`WAITING_CALLBACK` 回调令牌/路径展示与节点追踪；拖动位置与连线保存到 DSL。
 - **执行记录**：支持 `WAITING_APPROVAL` 与 `WAITING_CALLBACK` 状态筛选，详情展示步骤追踪、副作用记录与回调等待提示。
 - **血缘图谱**：`@xyflow/react` 渲染已发布同源或实库拓扑子图，自动分层、小地图、控件、关系标签与节点详情。
 

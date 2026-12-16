@@ -9,7 +9,7 @@
 - **受控数据与写入**：`data_query` 通过统一数据域按业务主体授权执行受控查询；`jdbc_write` 参数化表写入；`postgres`/`mysql`/`doris`/`sql_execute` 仅允许写入 DML 并拒绝 SELECT。
 - **协议连接**：`tcp`、`sftp_read`/`sftp_write`、`ftp_read`/`ftp_write`、`file_upload`/`file_download`、`email_send`（SMTP）、`kafka_send`、`rabbitmq_send`、`rocketmq_send`、`mqtt_send`、`jms_send`、`dubbo`（`ConnectorPlugin` SPI）；连接新增类型与加密 `options`。
 - **控制与治理**：`sub_process`（已发布版本、版本摘要锁定、防环、深度上限 2）、`async_queue`/`async_callback`（`async_waits`、`WAITING_CALLBACK`、一次性限时回调 `POST /api/action/callbacks/{token}`）、`delay`（有界同步等待）、`mock_response`/`debug_log` 草稿专用发布拒绝、`compensate` 可靠性分类。
-- **控制台**：节点库由目录接口动态生成并默认展开；仅支持拖拽添加，拖到已有连线插入并连接两端（保留分支标签）；节点卡片使用目录图标/分类；配置面板展示目录说明与快捷字段；连接页支持新连接类型与高级选项；执行记录支持「待回调」；运行面板展示回调路径、令牌与过期时间。
+- **控制台**：节点库由目录接口动态生成并默认展开，按常用分组与「更多节点」分组折叠（不常用分组默认收起）；仅支持拖拽添加，拖到已有连线插入并连接两端（保留分支标签）；节点卡片使用目录图标/分类；配置面板展示目录说明与快捷字段；连接页支持新连接类型与高级选项；执行记录支持「待回调」；运行面板展示回调路径、令牌与过期时间。
 - **测试与文档**：后端测试增至 36 项（`NodeEngineTest` 5、`NodeFeatureIntegrationTest` 5、`DataDomainIntegrationTest` 4 等）；新增 `docs/NODE-PLAN.md` 并更新 README/DESIGN/PLAN/HANDOFF/ACCEPTANCE 与浏览器拖拽回归记录。
 
 ## 0.1.0 — 2026-12-16

@@ -7,7 +7,7 @@
 - **覆盖范围**：49 个节点（3 入口 + 23 连接器 + 16 转换 + 6 控制/异步 + 1 可靠性），逐项映射参考 ESB 目录 53 项；拒绝并行网关/任意扇出、跨执行共享变量、任意 Java/Python/JS/Shell/Exec 脚本与 HTML 页面节点，详见 `docs/NODE-PLAN.md`。
 - **新增执行能力**：声明式转换/过滤/合并/拆分/模板/裁剪/字段值映射/变量、`jdbc_write`、`sql_execute`（仅写 DML）、`data_query`（经统一数据域 `Queries.run_select`，按业务主体授权执行）、TCP、SFTP/FTP、HTTP 文件上传/下载、SMTP 邮件、Kafka/RabbitMQ/RocketMQ/MQTT/JMS、Dubbo 插件 SPI、`delay`、`sub_process`（已发布版本锁定、嵌套上限 2、禁止环/审批/异步/补偿/调试节点）、`async_queue`/`async_callback`（`async_waits` 持久化、`WAITING_CALLBACK`、一次性限时回调令牌与恢复）、`mock_response`/`debug_log`（草稿专用，发布校验拒绝）。
 - **协议连接**：`ConnectionService` 扩展连接类型与 `options`（以加密连接配置保存）；连接测试支持 HTTP/JDBC/TCP 与协议端口探测。
-- **控制台**：节点库由目录接口生成并默认展开；仅支持拖拽添加，拖到画布空白处按落点创建，拖到已有连线插入并连接两端（保留分支标签，异常/补偿边不拆线）；配置面板增加目录提示与快捷字段；运行面板展示回调路径/一次性令牌/过期时间；执行记录支持 `WAITING_CALLBACK`「待回调」筛选；连接页支持新连接类型与高级选项 JSON。
+- **控制台**：节点库由目录接口生成并默认展开，按分组折叠（入口触发、常用连接与写入、常用转换与控制默认展开，更多转换/文件传输/消息队列/外部协议与扩展/异步与延时/调试与说明/可靠性置于下方并默认收起）；仅支持拖拽添加，拖到画布空白处按落点创建，拖到已有连线插入并连接两端（保留分支标签，异常/补偿边不拆线）；配置面板增加目录提示与快捷字段；运行面板展示回调路径/一次性令牌/过期时间；执行记录支持 `WAITING_CALLBACK`「待回调」筛选；连接页支持新连接类型与高级选项 JSON。
 - **测试**：后端 36 项（新增 `NodeEngineTest` 5 项、`NodeFeatureIntegrationTest` 5 项、`DataDomainIntegrationTest` 新增 1 项），前端构建与 Playwright 拖拽回归通过。
 
 ## 0.1.0 · 2026-12-16
@@ -34,7 +34,7 @@
 | 单测明细 | `SeriesPolicyTest` 2、`DorisDialectTest` 3、`MysqlDialectTest` 3、`FlowEngineTest` 4、`NodeEngineTest` 5、`ExprEvaluatorTest` 3、`SqlCommandTest` 2 |
 | 集成测试明细 | `UnifiedIntegrationTest` 5；`DataDomainIntegrationTest` 4（数据域配置、MCP 工具与来源回执持久化、只读 scope 阻断、`data_query` 节点主体授权与控制台拒绝）；`NodeFeatureIntegrationTest` 5（节点目录与发布护栏、异步回调恢复、子流程版本锁定与护栏、TCP 与 HTTP 文件传输、SQLite JDBC 写入） |
 | JAR 运行时检查 | 通过：健康检查、登录、总览、MCP 元数据、`/api/action/node-catalog`、数据域/动作域管理接口与静态页面 |
-| 无头 Chromium 控制台回归 | 通过：登录、全部路由渲染、默认展开 49 项节点库、拖拽添加节点、拖到已有连线插入并连接两端且保留分支标签、`dubbo` 不可拖拽/草稿节点标记、目录默认配置应用、点击节点库不添加节点、保存草稿、移动端抽屉，控制台零错误 |
+| 无头 Chromium 控制台回归 | 通过：登录、全部路由渲染、分组折叠节点库（默认展开 17 个常用节点，展开后共 49 项）、拖拽添加节点、拖到已有连线插入并连接两端且保留分支标签、`dubbo` 不可拖拽/草稿节点标记、目录默认配置应用、点击节点库不添加节点、保存草稿、移动端抽屉，控制台零错误 |
 | 容器镜像/Compose | 未验证：本机 Docker daemon 未启动 |
 | 真实外部 PostgreSQL/MySQL/Doris 与协议服务 | 未验证：第三方协议节点与 Dubbo 插件未连接真实服务端；JDBC 写入使用本机 SQLite 夹具验证 |
 | 真实 ChatGPT OAuth/签名附件地址 | 未验证：需要公网 HTTPS 与客户端管理页回调配置 |
