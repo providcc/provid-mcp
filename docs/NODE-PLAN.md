@@ -142,6 +142,8 @@ public final class DubboConnectorPlugin implements ConnectorPlugin {
 - 节点配置面板展示目录标题、说明、分类与 `debugOnly` / 插件状态徽标，依据 `configSchema` 提供字符串/数字/布尔快捷字段，并保留 JSON 配置编辑器与原有连线标签/处理方式。`icon` 与 `kindLabel` 只存在于画布视图数据，不写入流程 DSL。
 - `mock_response` / `debug_log` 在节点库标记「草稿」，允许草稿预演但发布校验拒绝；缺少插件的 `dubbo` 节点不可拖拽并显示「需插件」。
 - 运行面板展示 `WAITING_CALLBACK` 状态、回调路径、一次性令牌与过期时间；执行记录页支持「待回调」筛选与提示。
+- 配置面板含「连线」页：选中连线后编辑/清空标签、switch 快捷分支按钮、补偿边连接非补偿节点警告与删除连线。
+- 编排文档支持撤销/重做（工具栏与快捷键、连续输入合并、拖动落栈、节点/连线删除原子恢复、source 配置、保存基线脏状态），交互设计见 [EDITOR-HISTORY.md](EDITOR-HISTORY.md)。
 
 ## 6. 验证
 

@@ -1,5 +1,14 @@
 # Provid MCP 交接记录
 
+## 流程编辑器撤销/重做与连线配置 · 2026-12-16
+
+- 交互设计见 `docs/EDITOR-HISTORY.md`：撤销/重做作用于 `FlowDocument`（节点、连线、dataSourceText），不包含视图态、执行高亮与独立保存的 MCP 设置。
+- 新增 `web/src/lib/flow-history.ts` 纯 reducer 历史栈：最多 100 条规范化快照、连续文本编辑 1200ms 合并、新操作截断重做分支、节点拖动落栈、节点与关联连线删除单步原子恢复。
+- `studio.tsx` 改为 reducer 文档状态 + 独立 `stepStatus` 运行态；`dirty` 由保存基线键比较派生，保存成功仅登记保存时键，撤销回已保存状态自动清除未保存提示。
+- 工具栏新增撤销/重做按钮（tooltip 显示操作名称与快捷键），支持 `Ctrl/⌘+Z`、`Ctrl/⌘+Shift+Z`、`Ctrl+Y`；输入控件内保留原生撤销。
+- 配置面板新增「连线」标签页：连线标签编辑、switch 真/假分支标签快捷按钮、补偿边标签警告、删除连线；删除节点/连线不再弹确认框，Toast 提供撤销按钮。
+- 无头 Chromium 回归覆盖 9 组撤销/重做与连线编辑场景，控制台零错误；后端测试保持 35 项通过。
+
 ## 模块收敛：移除独立文件导入 · 2026-12-16
 
 独立文件导入模块与动作编排割裂，且批量附件校验/交互确认不适合作为单活动分支的确定性节点，因此直接移除，不新增 `file_import` 编排组件。
@@ -42,7 +51,7 @@
 | 单测明细 | `SeriesPolicyTest` 2、`DorisDialectTest` 3、`MysqlDialectTest` 3、`FlowEngineTest` 4、`NodeEngineTest` 5、`ExprEvaluatorTest` 3、`SqlCommandTest` 2 |
 | 集成测试明细 | `UnifiedIntegrationTest` 4（平台/登录/12 工具与旧导入接口 404、动作审批幂等权限、OAuth、统一审计）；`DataDomainIntegrationTest` 4（数据域配置、MCP 工具与来源回执持久化、只读 scope 阻断、`data_query` 节点主体授权与控制台拒绝）；`NodeFeatureIntegrationTest` 5（节点目录与发布护栏、异步回调恢复、子流程版本锁定与护栏、TCP 与 HTTP 文件传输、SQLite JDBC 写入） |
 | JAR 运行时检查 | 通过：健康检查、登录、总览、MCP 元数据、`/api/action/node-catalog`、数据域/动作域管理接口与静态页面 |
-| 无头 Chromium 控制台回归 | 通过：登录、全部路由渲染、分组折叠节点库（默认展开 17 个常用节点，展开后共 49 项）、拖拽添加节点、拖到已有连线插入并连接两端且保留分支标签、`dubbo` 不可拖拽/草稿节点标记、目录默认配置应用、点击节点库不添加节点、保存草稿、移动端抽屉，控制台零错误 |
+| 无头 Chromium 控制台回归 | 通过：登录、全部路由渲染、分组折叠节点库（默认展开 17 个常用节点，展开后共 49 项）、拖拽添加节点、拖到已有连线插入并连接两端且保留分支标签、`dubbo` 不可拖拽/草稿节点标记、目录默认配置应用、点击节点库不添加节点、撤销/重做（工具栏与快捷键、输入合并、删除节点/连线及 Toast 撤销、拖动位置恢复、dataSource 恢复、保存基线脏状态）、连线标签编辑与 switch 快捷分支、保存草稿、移动端抽屉，控制台零错误 |
 | 容器镜像/Compose | 未验证：本机 Docker daemon 未启动 |
 | 真实外部 PostgreSQL/MySQL/Doris 与协议服务 | 未验证：第三方协议节点与 Dubbo 插件未连接真实服务端；JDBC 写入使用本机 SQLite 夹具验证 |
 | 真实 ChatGPT OAuth | 未验证：需要公网 HTTPS 与客户端管理页回调配置 |

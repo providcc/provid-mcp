@@ -21,6 +21,7 @@
 | Stage 5：测试、构建与交付物 | 领域/引擎/方言单测 22 项 + Spring 集成测试 13 项（共 35 项）；前端类型检查与生产构建；JAR 运行与浏览器回归；Dockerfile/Compose/build.sh/notices.py/CI 与文档 | ✅ 完成（无法验证项见下） |
 | Stage 6：节点体系扩展 | 参考 53 项节点目录逐项映射：49 个声明式节点（入口/连接/转换/控制异步/可靠性）、受限表达式与执行内变量、子流程版本锁定、异步等待/一次性回调、插件 SPI；拒绝并行网关、共享变量、任意脚本与 HTML 页面；分组折叠节点库（常用分组默认展开，不常用分组下方默认收起）且仅拖拽添加、拖到连线插入；`docs/NODE-PLAN.md` | ✅ 完成 |
 | Stage 7：模块收敛 | 移除独立文件导入页面、模板/批次 API、4 个 MCP 导入工具、主体导入权限、附件读取与 POI/CSV 依赖，清理相关表与配置；通用文件传输保留为编排节点，不新增导入节点 | ✅ 完成 |
+| Stage 8：流程编辑器交互补全 | 撤销/重做历史栈（工具栏、快捷键、输入合并、拖动/删除原子操作、保存基线脏状态、Toast 撤销）；执行状态与文档分离；连线配置标签页（标签编辑、switch 快捷分支、补偿边提示、删除连线）；`docs/EDITOR-HISTORY.md` | ✅ 完成 |
 | 后续：实库与远程联调 | 真实 PostgreSQL/MySQL/Doris 端到端查询与写入、Kafka/RabbitMQ/RocketMQ/MQTT/JMS/SMTP/SFTP/FTP 与 Dubbo 插件联调、Docker 构建与 Compose 启动、公网 HTTPS 下 ChatGPT OAuth、真实企业通讯录 | ⏳ 待具备环境后验证 |
 
 ## 三、验收结果
@@ -28,7 +29,7 @@
 - 前端 `tsc --noEmit`、Vite 生产构建通过，JAR 内嵌静态前端与 `THIRD-PARTY.txt`。
 - Maven 测试 35 项全部通过（0 失败、0 跳过）：`UnifiedIntegrationTest` 4 项、`DataDomainIntegrationTest` 4 项、`FlowEngineTest` 4 项、`NodeEngineTest` 5 项、`NodeFeatureIntegrationTest` 5 项、`SeriesPolicyTest` 2 项、`DorisDialectTest` 3 项、`MysqlDialectTest` 3 项、`ExprEvaluatorTest` 3 项、`SqlCommandTest` 2 项。
 - 本机 JAR 运行检查：`/api/health`、登录、`/api/overview`、`/api/mcp/meta`（12 工具）、`/api/action/node-catalog`、数据域/动作域管理接口与 `/` 静态页面正常；旧导入 API 返回 404。
-- 无头 Chromium 控制台回归：登录、15 个导航页面与流程编辑器、新建主体、新建流程进入编辑器、分组折叠节点库（常用分组默认展开、更多节点默认收起）、展开分组后拖拽到画布添加、拖到已有连线插入并保留分支标签、目录默认配置应用、点击节点库不添加节点、保存草稿、移动端抽屉菜单均通过，控制台零错误。
+- 无头 Chromium 控制台回归：登录、15 个导航页面与流程编辑器、新建主体、新建流程进入编辑器、分组折叠节点库（常用分组默认展开、更多节点默认收起）、展开分组后拖拽到画布添加、拖到已有连线插入并保留分支标签、目录默认配置应用、点击节点库不添加节点、撤销/重做（工具栏与快捷键、输入合并、删除节点/连线原子恢复、拖动恢复、dataSource 恢复、保存基线脏状态）、连线标签编辑与 switch 快捷分支、保存草稿、移动端抽屉菜单均通过，控制台零错误。
 - 本机未启动 Docker daemon，故未执行容器镜像构建/启动；未连接真实外部 PostgreSQL/MySQL/Doris 实例与协议服务端；未执行远程 ChatGPT OAuth 实机握手。
 
 ## 四、未验证边界与下一步

@@ -1,13 +1,14 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type DragEvent as ReactDragEvent } from "react";
 import {
   Background,
   BackgroundVariant,
   Controls,
   ReactFlow,
   addEdge,
-  useEdgesState,
-  useNodesState,
   type Connection as XYConnection,
+  type EdgeChangeset,
+  type EdgeMouseHandler,
+  type NodeChangeset,
   type ReactFlowInstance,
   type NodeMouseHandler,
 } from "@xyflow/react";
@@ -24,8 +25,10 @@ import {
   Network,
   PanelRight,
   Play,
+  Redo2,
   Save,
   Trash2,
+  Undo2,
   Workflow,
   X,
 } from "lucide-react";
@@ -40,6 +43,11 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { nodeIcon, studioNodeTypes } from "@/components/flow-node-card";
 import { api } from "@/lib/api";
 import { formatDate, formatDuration } from "@/lib/format";
+import {
+  createFlowHistory,
+  flowHistoryReducer,
+  type FlowDocument,
+} from "@/lib/flow-history";
 import { useRouter } from "@/lib/router";
 import {
   CARD_HEIGHT,
@@ -66,7 +74,6 @@ import {
 import type {
   ConnectionRecord,
   ExecutionRecord,
-  FlowDsl,
   FlowRecord,
   NodeCatalog,
   NodeCatalogItem,
@@ -229,20 +236,23 @@ function StudioWorkspace({
   onFlowUpdated: (flow: FlowRecord) => void;
   onChanged: () => void;
 }) {
-  const initial = useMemo(() => ({
+  const initialDocument = useMemo<FlowDocument>(() => ({
     nodes: toStudioNodes(flow.dsl, catalog),
     edges: toStudioEdges(flow.dsl),
+    dataSourceText: flow.dsl.dataSource ? JSON.stringify(flow.dsl.dataSource, null, 2) : "",
   }), [flow.dsl, catalog]);
-  const [nodes, setNodes, onNodesChange] = useNodesState<StudioNode>(initial.nodes);
-  const [edges, setEdges, onEdgesChange] = useEdgesState<StudioEdge>(initial.edges);
+  const [history, dispatchHistory] = useReducer(flowHistoryReducer, initialDocument, createFlowHistory);
+  const { nodes, edges, dataSourceText } = history.doc;
+  const dirty = history.currentKey !== history.savedKey;
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(true);
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [inspectorTab, setInspectorTab] = useState("node");
-  const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [running, setRunning] = useState(false);
   const [execResult, setExecResult] = useState<ExecutionRecord | null>(null);
+  const [stepStatus, setStepStatus] = useState<Record<string, { status: NonNullable<FlowNodeData["status"]>; durationMs?: number }>>({});
   const [runInputText, setRunInputText] = useState(() => JSON.stringify(sampleInputFromSchema(flow.dsl), null, 2));
   const [configText, setConfigText] = useState("");
   const [configError, setConfigError] = useState("");
@@ -250,9 +260,6 @@ function StudioWorkspace({
   const [dropHover, setDropHover] = useState(false);
   const [openGroups, setOpenGroups] = useState<Set<string>>(() =>
     new Set(PALETTE_SECTIONS.filter((section) => section.defaultOpen).map((section) => section.key)),
-  );
-  const [dataSourceText, setDataSourceText] = useState(() =>
-    flow.dsl.dataSource ? JSON.stringify(flow.dsl.dataSource, null, 2) : "",
   );
   const [mcpEnabled, setMcpEnabled] = useState(flow.mcpEnabled);
   const [riskTier, setRiskTier] = useState<RiskTier>(flow.riskTier);
@@ -262,9 +269,36 @@ function StudioWorkspace({
   const [patchDescription, setPatchDescription] = useState(flow.dsl.description ?? flow.description ?? "");
   const [patching, setPatching] = useState(false);
   const rfRef = useRef<ReactFlowInstance<StudioNode, StudioEdge> | null>(null);
+  const undoRef = useRef<() => void>(() => {});
 
-  const display = useMemo(() => canvasGraph(nodes, edges), [nodes, edges]);
+  const nodesWithStatus = useMemo(() => nodes.map((node) => {
+    const runtime = stepStatus[node.id];
+    return {
+      ...node,
+      data: {
+        ...node.data,
+        ...(runtime ?? { status: "idle" as const, durationMs: undefined }),
+      },
+    };
+  }), [nodes, stepStatus]);
+  const display = useMemo(() => {
+    const graph = canvasGraph(nodesWithStatus, edges);
+    return {
+      nodes: graph.nodes.map((node) => (node.data.end ? node : { ...node, selected: node.id === selectedId })),
+      edges: graph.edges.map((edge) => (
+        String(edge.id).startsWith("::end:") ? edge : { ...edge, selected: edge.id === selectedEdgeId }
+      )),
+    };
+  }, [nodesWithStatus, edges, selectedId, selectedEdgeId]);
   const selectedNode = useMemo(() => nodes.find((n) => n.id === selectedId) ?? null, [nodes, selectedId]);
+  const selectedEdge = useMemo(() => edges.find((e) => e.id === selectedEdgeId) ?? null, [edges, selectedEdgeId]);
+  const selectedEdgeSource = selectedEdge ? nodes.find((n) => n.id === selectedEdge.source) ?? null : null;
+  const selectedEdgeTarget = selectedEdge ? nodes.find((n) => n.id === selectedEdge.target) ?? null : null;
+  const selectedEdgeLabel = typeof selectedEdge?.label === "string" ? selectedEdge.label : "";
+  const switchTrueLabel = selectedEdgeSource?.data.kind === "switch"
+    ? String(selectedEdgeSource.data.config?.trueLabel ?? "true") : "";
+  const switchFalseLabel = selectedEdgeSource?.data.kind === "switch"
+    ? String(selectedEdgeSource.data.config?.falseLabel ?? "false") : "";
   const connectionName = useMemo(() => new Map(connections.map((c) => [c.id, c.name])), [connections]);
   const catalogByKind = useMemo(() => new Map(catalog.nodes.map((n) => [n.kind, n])), [catalog]);
   const selectedItem = selectedNode ? catalogByKind.get(selectedNode.data.kind) : undefined;
@@ -309,35 +343,115 @@ function StudioWorkspace({
     setConfigError("");
   }, [selectedId]);
 
+  useEffect(() => {
+    if (selectedId && !selectedNode) {
+      setSelectedId(null);
+      setConfigText("");
+      setConfigError("");
+    }
+  }, [selectedId, selectedNode]);
+
+  useEffect(() => {
+    if (selectedEdgeId && !edges.some((edge) => edge.id === selectedEdgeId)) {
+      setSelectedEdgeId(null);
+      if (inspectorTab === "edge") setInspectorTab("node");
+    }
+  }, [edges, inspectorTab, selectedEdgeId]);
+
   const dataSourceParse = useMemo(() => parseObject(dataSourceText), [dataSourceText]);
   const dataSourceInvalid = !dataSourceParse.ok;
+  const activeDataSource = dataSourceParse.ok
+    ? dataSourceParse.value
+    : (dataSourceText.trim() ? flow.dsl.dataSource : undefined);
 
   const fit = useCallback(() => {
     window.requestAnimationFrame(() => rfRef.current?.fitView({ padding: 0.2, maxZoom: 1 }));
   }, []);
 
-  const onConnect = useCallback((connection: XYConnection) => {
-    setEdges((eds) => addEdge({
+  const handleNodesChange = useCallback((changes: NodeChangeset<StudioNode>) => {
+    dispatchHistory({ type: "nodeChanges", changes: changes.toArray() });
+  }, []);
+
+  const handleEdgesChange = useCallback((changes: EdgeChangeset<StudioEdge>) => {
+    dispatchHistory({ type: "edgeChanges", changes: changes.toArray() });
+  }, []);
+
+  const onNodeDragStop = useCallback(() => {
+    window.requestAnimationFrame(() => dispatchHistory({ type: "commitCurrent", label: "移动节点" }));
+  }, []);
+
+  const onConnect = (connection: XYConnection) => {
+    const nextEdges = addEdge({
       ...connection,
       id: `e_${crypto.randomUUID().slice(0, 8)}`,
       type: "smoothstep",
       markerEnd: EDGE_MARKER,
       style: EDGE_STYLE,
-    }, eds));
-    setDirty(true);
-  }, [setEdges]);
+    }, edges);
+    dispatchHistory({
+      type: "commit",
+      doc: { nodes, edges: nextEdges, dataSourceText },
+      label: "连接节点",
+    });
+  };
 
-  const onNodeClick: NodeMouseHandler<StudioNode> = useCallback((_, node) => {
+  const onNodeClick: NodeMouseHandler<StudioNode> = (_, node) => {
     if (node.data.end) return;
     setSelectedId(node.id);
+    setSelectedEdgeId(null);
     setInspectorOpen(true);
     setInspectorTab("node");
-  }, []);
+  };
 
-  const updateNode = useCallback((id: string, patch: Partial<FlowNodeData>) => {
-    setNodes((nds) => nds.map((nd) => (nd.id === id ? { ...nd, data: { ...nd.data, ...patch } } : nd)));
-    setDirty(true);
-  }, [setNodes]);
+  const onEdgeClick: EdgeMouseHandler<StudioEdge> = (_, edge) => {
+    if (String(edge.id).startsWith("::end:")) return;
+    setSelectedEdgeId(edge.id);
+    setSelectedId(null);
+    setInspectorOpen(true);
+    setInspectorTab("edge");
+  };
+
+  const onPaneClick = () => {
+    setSelectedId(null);
+    setSelectedEdgeId(null);
+  };
+
+  const updateNode = (id: string, patch: Partial<FlowNodeData>, meta?: { label?: string; coalesceKey?: string }) => {
+    const nextNodes = nodes.map((node) => (
+      node.id === id ? { ...node, data: { ...node.data, ...patch } } : node
+    ));
+    dispatchHistory({
+      type: "commit",
+      doc: { nodes: nextNodes, edges, dataSourceText },
+      label: meta?.label ?? "编辑节点",
+      coalesceKey: meta?.coalesceKey,
+    });
+  };
+
+  const updateEdgeLabel = (edgeId: string, label: string) => {
+    const nextEdges = edges.map((edge) => {
+      if (edge.id !== edgeId) return edge;
+      const copy = { ...edge };
+      if (label) copy.label = label;
+      else delete copy.label;
+      return copy;
+    });
+    dispatchHistory({
+      type: "commit",
+      doc: { nodes, edges: nextEdges, dataSourceText },
+      label: "编辑连线标签",
+      coalesceKey: `edge:${edgeId}:label`,
+    });
+  };
+
+  const updateDataSourceText = (text: string) => {
+    dispatchHistory({
+      type: "commit",
+      doc: { nodes, edges, dataSourceText: text },
+      label: "编辑来源核验配置",
+      coalesceKey: "flow:dataSource",
+    });
+  };
 
   const onConfigChange = (text: string) => {
     setConfigText(text);
@@ -346,7 +460,10 @@ function StudioWorkspace({
       const parsed = JSON.parse(text || "{}");
       if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("配置必须是 JSON 对象");
       setConfigError("");
-      updateNode(selectedNode.id, { config: parsed as Record<string, unknown> });
+      updateNode(selectedNode.id, { config: parsed as Record<string, unknown> }, {
+        label: "编辑节点配置",
+        coalesceKey: `node:${selectedNode.id}:config`,
+      });
     } catch (err) {
       setConfigError(err instanceof Error ? err.message : "配置不是合法 JSON 对象");
     }
@@ -357,7 +474,10 @@ function StudioWorkspace({
     const next = { ...(selectedNode.data.config ?? {}) };
     if (value === undefined) delete next[key];
     else next[key] = value;
-    updateNode(selectedNode.id, { config: next });
+    updateNode(selectedNode.id, { config: next }, {
+      label: "编辑节点配置",
+      coalesceKey: `node:${selectedNode.id}:field:${key}`,
+    });
     setConfigText(JSON.stringify(next, null, 2));
     setConfigError("");
   };
@@ -373,7 +493,7 @@ function StudioWorkspace({
     if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropHover(false);
   }, []);
 
-  const onCanvasDrop = useCallback((e: ReactDragEvent<HTMLDivElement>) => {
+  const onCanvasDrop = (e: ReactDragEvent<HTMLDivElement>) => {
     const kind = e.dataTransfer.getData(NODE_DRAG_TYPE) || e.dataTransfer.getData("text/plain");
     const item = catalogByKind.get(kind);
     setDropHover(false);
@@ -397,7 +517,7 @@ function StudioWorkspace({
     const canInline = category !== "trigger" && item.kind !== "compensate";
     const hit = canInline ? findEdgeNearPoint(nodes, edges, point, EDGE_DROP_THRESHOLD) : null;
     let inserted = false;
-    let nextEdges: StudioEdge[] | null = null;
+    let nextEdges = edges;
     if (hit) {
       const original = hit.edge;
       const targetNode = nodes.find((n) => n.id === original.target);
@@ -425,29 +545,133 @@ function StudioWorkspace({
         inserted = true;
       }
     }
-    setNodes((prev) => [...prev, node]);
-    if (nextEdges) setEdges(nextEdges);
+    const nextNodes = [...nodes, node];
+    dispatchHistory({
+      type: "commit",
+      doc: { nodes: nextNodes, edges: nextEdges, dataSourceText },
+      label: inserted ? `插入「${item.title}」到连线` : `添加节点「${item.title}」`,
+    });
     setSelectedId(node.id);
+    setSelectedEdgeId(null);
     setInspectorOpen(true);
     setInspectorTab("node");
-    setDirty(true);
     if (inserted) toast.success(`已将「${item.title}」插入连线并连接两端`);
-  }, [catalogByKind, edges, nodes, selectedNode, setEdges, setNodes]);
+  };
 
   const deleteNode = () => {
     if (!selectedNode) return;
-    if (!window.confirm(`确认删除节点「${selectedNode.data.label}」及其连线？`)) return;
-    setNodes((list) => list.filter((n) => n.id !== selectedNode.id));
-    setEdges((list) => list.filter((e) => e.source !== selectedNode.id && e.target !== selectedNode.id));
+    const label = selectedNode.data.label;
+    const nextNodes = nodes.filter((node) => node.id !== selectedNode.id);
+    const nextEdges = edges.filter((edge) => edge.source !== selectedNode.id && edge.target !== selectedNode.id);
+    dispatchHistory({
+      type: "commit",
+      doc: { nodes: nextNodes, edges: nextEdges, dataSourceText },
+      label: `删除节点「${label}」`,
+    });
     setSelectedId(null);
-    setDirty(true);
+    setSelectedEdgeId(null);
+    setConfigText("");
+    setConfigError("");
+    toast(`已删除节点「${label}」`, {
+      description: "可使用撤销按钮或 Ctrl/⌘+Z 恢复",
+      action: { label: "撤销", onClick: () => undoRef.current() },
+    });
+  };
+
+  const deleteEdge = (edgeId: string) => {
+    const edge = edges.find((item) => item.id === edgeId);
+    if (!edge) return;
+    dispatchHistory({
+      type: "commit",
+      doc: { nodes, edges: edges.filter((item) => item.id !== edgeId), dataSourceText },
+      label: "删除连线",
+    });
+    setSelectedEdgeId(null);
+    if (inspectorTab === "edge") setInspectorTab("node");
+    toast("已删除连线", {
+      description: "可使用撤销按钮或 Ctrl/⌘+Z 恢复",
+      action: { label: "撤销", onClick: () => undoRef.current() },
+    });
   };
 
   const arrangeCanvas = () => {
-    setNodes((list) => arrange(list, edges));
-    setDirty(true);
+    const nextNodes = arrange(nodes, edges);
+    dispatchHistory({
+      type: "commit",
+      doc: { nodes: nextNodes, edges, dataSourceText },
+      label: "横向整理",
+    });
     window.setTimeout(fit, 30);
   };
+
+  const canUndo = history.index > 0;
+  const canRedo = history.index < history.entries.length - 1;
+  const undoLabel = canUndo ? history.entries[history.index].label : "";
+  const redoLabel = canRedo ? history.entries[history.index + 1].label : "";
+
+  const applyHistoryStep = useCallback((direction: "undo" | "redo") => {
+    if (saving) return;
+    const targetIndex = direction === "undo" ? history.index - 1 : history.index + 1;
+    if (targetIndex < 0 || targetIndex >= history.entries.length) return;
+    const target = history.entries[targetIndex];
+    dispatchHistory({ type: direction });
+    setConfigError("");
+    if (selectedId) {
+      const restored = target.doc.nodes.find((node) => node.id === selectedId);
+      if (!restored) {
+        setSelectedId(null);
+        setConfigText("");
+      } else {
+        setConfigText(JSON.stringify(restored.data.config ?? {}, null, 2));
+      }
+    }
+    if (selectedEdgeId && !target.doc.edges.some((edge) => edge.id === selectedEdgeId)) {
+      setSelectedEdgeId(null);
+      if (inspectorTab === "edge") setInspectorTab("node");
+    }
+  }, [dispatchHistory, history, inspectorTab, saving, selectedEdgeId, selectedId]);
+  const undo = useCallback(() => applyHistoryStep("undo"), [applyHistoryStep]);
+  const redo = useCallback(() => applyHistoryStep("redo"), [applyHistoryStep]);
+  undoRef.current = undo;
+
+  useEffect(() => {
+    const isTextEditing = (target: EventTarget | null) => {
+      const el = target instanceof Element ? target : null;
+      return Boolean(el?.closest("input, textarea, select, [contenteditable='true'], [role='textbox'], [role='combobox'], [role='menuitem']"));
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      const key = event.key.toLowerCase();
+      if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.isComposing) {
+        if (isTextEditing(event.target)) return;
+        if (key === "z") {
+          event.preventDefault();
+          if (saving) return;
+          if (event.shiftKey) redo();
+          else undo();
+          return;
+        }
+        if (key === "y" && !event.shiftKey) {
+          event.preventDefault();
+          if (saving) return;
+          redo();
+          return;
+        }
+      }
+      if (event.key === "Backspace" || event.key === "Delete") {
+        const el = event.target instanceof Element ? event.target : null;
+        if (el?.closest("input, textarea, select, [contenteditable='true'], [role='textbox'], [role='combobox'], [role='menuitem'], button, a, [role='button'], [role='tab'], [role='dialog']")) return;
+        if (selectedId) {
+          event.preventDefault();
+          deleteNode();
+        } else if (selectedEdgeId) {
+          event.preventDefault();
+          deleteEdge(selectedEdgeId);
+        }
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  });
 
   async function save(status: "DRAFT" | "PUBLISHED") {
     if (saving) return;
@@ -455,6 +679,7 @@ function StudioWorkspace({
       toast.error("请先修正 JSON 配置错误");
       return;
     }
+    const keyAtSave = history.currentKey;
     setSaving(true);
     try {
       const dsl = toDsl(nodes, edges, flow.dsl, dataSourceParse.ok ? dataSourceParse.value : undefined);
@@ -463,7 +688,7 @@ function StudioWorkspace({
         body: { dsl, status },
       });
       onFlowUpdated(updated);
-      setDirty(false);
+      dispatchHistory({ type: "markSaved", key: keyAtSave });
       toast.success(status === "PUBLISHED" ? "流程已校验并发布" : "已保存为草稿，对外调用已关闭");
       onChanged();
     } catch (err) {
@@ -518,17 +743,18 @@ function StudioWorkspace({
       return;
     }
     setRunning(true);
-    setNodes((prev) => prev.map((n) => ({ ...n, data: { ...n.data, status: "idle", durationMs: undefined } })));
+    setStepStatus({});
     try {
       const res = await api<ExecutionRecord>(`/api/action/flows/${flow.id}/run`, {
         method: "POST",
         body: { dryRun, input },
       });
       setExecResult(res);
-      setNodes((prev) => prev.map((n) => {
-        const step = res.steps?.find((s) => s.nodeId === n.id);
-        return step ? { ...n, data: { ...n.data, status: step.status, durationMs: step.durationMs } } : n;
-      }));
+      const nextStatuses: Record<string, { status: NonNullable<FlowNodeData["status"]>; durationMs?: number }> = {};
+      for (const step of res.steps ?? []) {
+        nextStatuses[step.nodeId] = { status: step.status, durationMs: step.durationMs };
+      }
+      setStepStatus(nextStatuses);
       setInspectorOpen(true);
       setInspectorTab("run");
       if (res.status === "SUCCESS") {
@@ -562,6 +788,29 @@ function StudioWorkspace({
           {dirty ? <span className="hidden text-[10px] text-[var(--warning)] sm:inline">有未保存变更</span> : null}
         </div>
         <div className="ml-auto flex flex-wrap items-center gap-1.5">
+          <Button
+            variant="outline"
+            size="icon-sm"
+            data-action="undo"
+            disabled={!canUndo || saving}
+            onClick={undo}
+            aria-label="撤销"
+            title={canUndo ? `撤销：${undoLabel}（Ctrl/⌘+Z）` : "暂无可撤销操作（Ctrl/⌘+Z）"}
+          >
+            <Undo2 className="size-3.5" />
+          </Button>
+          <Button
+            variant="outline"
+            size="icon-sm"
+            data-action="redo"
+            disabled={!canRedo || saving}
+            onClick={redo}
+            aria-label="重做"
+            title={canRedo ? `重做：${redoLabel}（Ctrl/⌘+Shift+Z 或 Ctrl+Y）` : "暂无可重做操作（Ctrl/⌘+Shift+Z 或 Ctrl+Y）"}
+          >
+            <Redo2 className="size-3.5" />
+          </Button>
+          <span className="mx-0.5 hidden h-5 w-px bg-border sm:block" aria-hidden="true" />
           <Button variant="outline" size="sm" onClick={() => setPaletteOpen((v) => !v)}>
             <LayoutPanelLeft className="size-3.5" /> 节点库
           </Button>
@@ -667,7 +916,7 @@ function StudioWorkspace({
               })}
             </div>
             <div className="border-t border-border px-3 py-2 text-[10px] leading-relaxed text-muted-foreground">
-              拖拽节点到画布空白处添加；拖到已有连线上会插入并自动连接两端。从节点右侧连接点拖到目标节点可建立连线。
+              拖拽节点到画布空白处添加；拖到已有连线上会插入并自动连接两端。从节点右侧连接点拖到目标节点可建立连线。支持撤销/重做（Ctrl/⌘+Z、Ctrl/⌘+Shift+Z 或 Ctrl+Y）。
             </div>
           </aside>
         ) : null}
@@ -684,19 +933,19 @@ function StudioWorkspace({
             edges={display.edges}
             nodeTypes={studioNodeTypes}
             onInit={(instance) => { rfRef.current = instance; }}
-            onNodesChange={onNodesChange}
-            onEdgesChange={onEdgesChange}
-            onNodeDragStart={() => setDirty(true)}
-            onNodesDelete={() => setDirty(true)}
-            onEdgesDelete={() => setDirty(true)}
+            onNodesChange={handleNodesChange}
+            onEdgesChange={handleEdgesChange}
+            onNodeDragStop={onNodeDragStop}
             onConnect={onConnect}
             onNodeClick={onNodeClick}
+            onEdgeClick={onEdgeClick}
+            onPaneClick={onPaneClick}
             defaultEdgeOptions={edgeDefaults}
             fitView
             fitViewOptions={{ padding: 0.2, maxZoom: 1 }}
             minZoom={0.25}
             maxZoom={1.5}
-            deleteKeyCode={["Backspace", "Delete"]}
+            deleteKeyCode={null}
             proOptions={{ hideAttribution: true }}
           >
             <Background variant={BackgroundVariant.Dots} gap={18} size={1} />
@@ -712,16 +961,16 @@ function StudioWorkspace({
               拖到画布空白处添加；拖到连线上插入并连接两端
             </div>
           ) : null}
-          {flow.dsl.dataSource ? (
+          {activeDataSource ? (
             <div className="pointer-events-none absolute left-3 top-3 rounded-md border border-border bg-card/90 px-2 py-1 text-[10px] text-muted-foreground shadow-sm backdrop-blur">
-              关联来源核验：{String(flow.dsl.dataSource.service ?? "")} · {String(flow.dsl.dataSource.dataset ?? "")}
+              关联来源核验：{String(activeDataSource.service ?? "")} · {String(activeDataSource.dataset ?? "")}
             </div>
           ) : null}
         </div>
         {inspectorOpen ? (
           <aside className="absolute inset-y-0 right-0 z-20 flex w-[320px] flex-col border-l border-border bg-card shadow-xl lg:static lg:shadow-none">
             <div className="flex h-10 shrink-0 items-center justify-between border-b border-border px-3">
-              <span className="text-xs font-semibold">{selectedNode ? "节点配置" : "流程配置与试运行"}</span>
+              <span className="text-xs font-semibold">{selectedEdge ? "连线配置" : selectedNode ? "节点配置" : "流程配置与试运行"}</span>
               <button type="button" className="rounded p-1 text-muted-foreground hover:bg-secondary" onClick={() => setInspectorOpen(false)} aria-label="关闭配置面板">
                 <X className="size-3.5" />
               </button>
@@ -729,9 +978,10 @@ function StudioWorkspace({
             <div className="min-h-0 flex-1 overflow-y-auto p-3">
               <Tabs value={inspectorTab} onValueChange={setInspectorTab}>
                 <TabsList className="w-full">
-                  <TabsTrigger value="node" className="flex-1">节点</TabsTrigger>
-                  <TabsTrigger value="flow" className="flex-1">MCP 设置</TabsTrigger>
-                  <TabsTrigger value="run" className="flex-1">运行</TabsTrigger>
+                  <TabsTrigger value="node" className="flex-1 text-[11px]">节点</TabsTrigger>
+                  <TabsTrigger value="edge" className="flex-1 text-[11px]">连线</TabsTrigger>
+                  <TabsTrigger value="flow" className="flex-1 text-[11px]">MCP 设置</TabsTrigger>
+                  <TabsTrigger value="run" className="flex-1 text-[11px]">运行</TabsTrigger>
                 </TabsList>
                 <TabsContent value="node">
                   {!selectedNode ? (
@@ -748,7 +998,7 @@ function StudioWorkspace({
                               {selectedItem?.title ?? selectedNode.data.kindLabel ?? selectedNode.data.kind} · {selectedNode.id}
                             </div>
                           </div>
-                          <Button variant="ghost" size="icon-sm" title="删除节点" onClick={deleteNode}>
+                          <Button variant="ghost" size="icon-sm" title="删除节点（可撤销）" onClick={deleteNode}>
                             <Trash2 className="size-3.5 text-destructive" />
                           </Button>
                         </div>
@@ -771,10 +1021,24 @@ function StudioWorkspace({
                         ) : null}
                       </div>
                       <Field label="节点名称">
-                        <Input value={selectedNode.data.label} onChange={(e) => updateNode(selectedNode.id, { label: e.target.value })} />
+                        <Input
+                          value={selectedNode.data.label}
+                          onChange={(e) => updateNode(selectedNode.id, { label: e.target.value }, {
+                            label: "编辑节点名称",
+                            coalesceKey: `node:${selectedNode.id}:label`,
+                          })}
+                        />
                       </Field>
                       <Field label="节点说明">
-                        <Textarea rows={2} value={selectedNode.data.description ?? ""} onChange={(e) => updateNode(selectedNode.id, { description: e.target.value })} placeholder="可选说明" />
+                        <Textarea
+                          rows={2}
+                          value={selectedNode.data.description ?? ""}
+                          onChange={(e) => updateNode(selectedNode.id, { description: e.target.value }, {
+                            label: "编辑节点说明",
+                            coalesceKey: `node:${selectedNode.id}:description`,
+                          })}
+                          placeholder="可选说明"
+                        />
                       </Field>
                       {schemaEntries.length ? (
                         <div className="space-y-2 rounded-md border border-border bg-muted/20 p-2.5">
@@ -828,6 +1092,62 @@ function StudioWorkspace({
                     </div>
                   )}
                 </TabsContent>
+                <TabsContent value="edge">
+                  {!selectedEdge ? (
+                    <div className="rounded-md border border-dashed border-border p-4 text-center text-[11px] leading-relaxed text-muted-foreground">
+                      点击画布中的连线查看并编辑标签、分支路由或删除连线。
+                    </div>
+                  ) : (
+                    <div className="space-y-3">
+                      <div className="rounded-md border border-border bg-muted/25 px-2.5 py-2">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="truncate text-xs font-medium">
+                              {selectedEdgeSource?.data.label ?? selectedEdge.source} → {selectedEdgeTarget?.data.label ?? selectedEdge.target}
+                            </div>
+                            <div className="mt-0.5 font-mono text-[10px] text-muted-foreground">
+                              {selectedEdge.id} · {selectedEdgeSource?.data.kind ?? "?"} → {selectedEdgeTarget?.data.kind ?? "?"}
+                            </div>
+                          </div>
+                          <Button variant="ghost" size="icon-sm" title="删除连线（可撤销）" onClick={() => deleteEdge(selectedEdge.id)}>
+                            <Trash2 className="size-3.5 text-destructive" />
+                          </Button>
+                        </div>
+                      </div>
+                      <Field
+                        label="连线标签（可选）"
+                        hint="条件路由出边标签需与 trueLabel / falseLabel 一致；含失败/异常/补偿/error/fail 的标签只能连接补偿节点；普通顺序连线留空。"
+                      >
+                        <Input
+                          value={selectedEdgeLabel}
+                          onChange={(e) => updateEdgeLabel(selectedEdge.id, e.target.value)}
+                          placeholder="留空表示普通连线；例如 已批准 / 异常补偿"
+                        />
+                      </Field>
+                      {selectedEdgeSource?.data.kind === "switch" ? (
+                        <div className="space-y-2 rounded-md border border-border bg-muted/20 p-2.5">
+                          <div className="text-[11px] font-medium text-muted-foreground">条件路由分支标签</div>
+                          <div className="flex flex-wrap gap-1.5">
+                            <Button variant="outline" size="sm" className="h-7 text-[11px]" onClick={() => updateEdgeLabel(selectedEdge.id, switchTrueLabel)}>
+                              真分支：{switchTrueLabel}
+                            </Button>
+                            <Button variant="outline" size="sm" className="h-7 text-[11px]" onClick={() => updateEdgeLabel(selectedEdge.id, switchFalseLabel)}>
+                              假分支：{switchFalseLabel}
+                            </Button>
+                          </div>
+                          <p className="text-[10px] leading-relaxed text-muted-foreground">
+                            当前条件：<code className="font-mono">{String(selectedEdgeSource.data.config?.expression ?? "true")}</code>
+                          </p>
+                        </div>
+                      ) : null}
+                      {ERROR_EDGE_LABEL.test(selectedEdgeLabel) && selectedEdgeTarget?.data.kind !== "compensate" ? (
+                        <p className="rounded-md border border-[var(--warning)]/30 bg-[var(--warning-soft)]/40 px-2 py-1.5 text-[10px] leading-relaxed text-[var(--warning)]" role="alert">
+                          异常/补偿标签只能连接到「失败补偿」节点，发布校验会拒绝当前连线。
+                        </p>
+                      ) : null}
+                    </div>
+                  )}
+                </TabsContent>
                 <TabsContent value="flow">
                   <div className="space-y-3">
                     <div className="rounded-md border border-border bg-muted/25 px-3 py-2">
@@ -866,7 +1186,7 @@ function StudioWorkspace({
                     <p className="text-[10px] leading-relaxed text-muted-foreground">保存 MCP 设置会将流程退回草稿，需重新点击「校验并发布」。</p>
                     <div className="border-t border-border pt-3">
                       <Field label="来源核验配置（dataSource JSON，可选）" hint='配置关联数据查询时，需使用业务主体密钥调用流程：{"service":"pg","dataset":"demo.orders","field":"order_id","inputField":"targetId"}。'>
-                        <Textarea rows={5} className="font-mono text-[11px]" spellCheck={false} value={dataSourceText} onChange={(e) => { setDataSourceText(e.target.value); setDirty(true); }} placeholder="留空表示不绑定查询来源" />
+                        <Textarea rows={5} className="font-mono text-[11px]" spellCheck={false} value={dataSourceText} onChange={(e) => updateDataSourceText(e.target.value)} placeholder="留空表示不绑定查询来源" />
                       </Field>
                       {dataSourceInvalid ? <p className="mt-1 text-[11px] text-destructive">dataSource 必须是合法 JSON 对象</p> : null}
                     </div>
@@ -886,7 +1206,7 @@ function StudioWorkspace({
                       </Button>
                     </div>
                     {dirty ? <p className="text-[11px] text-[var(--warning)]">请先保存变更后再预演或运行。</p> : null}
-                    {flow.dsl.dataSource ? <p className="text-[11px] text-muted-foreground">关联查询来源的流程请通过业务主体 MCP 密钥调用，控制台不执行来源预演。</p> : null}
+                    {activeDataSource ? <p className="text-[11px] text-muted-foreground">关联查询来源的流程请通过业务主体 MCP 密钥调用，控制台不执行来源预演。</p> : null}
                     {execResult ? (
                       <div className="space-y-2 rounded-md border border-border bg-muted/20 p-2.5">
                         <div className="flex flex-wrap items-center gap-2">
