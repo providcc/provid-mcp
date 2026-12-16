@@ -6,9 +6,9 @@
 
 Provid MCP 将企业数据读取与受控业务动作统一到一个可自托管的 MCP 网关中：
 
-- 一个业务主体同时拥有数据范围、动作流程权限与导入模板权限；
-- 一次 OAuth 授权或个人访问密钥调用全部 16 个 MCP 工具；
-- 查询、预演、审批、写入、导入与治理操作共用统一审计；
+- 一个业务主体同时拥有数据范围与动作流程权限；
+- 一次 OAuth 授权或个人访问密钥调用全部 12 个 MCP 工具；
+- 查询、预演、审批、写入与治理操作共用统一审计；
 - 项目自身状态只依赖本地 SQLite，外部数据源与下游目标独立连接；
 - 控制台中文优先，使用 shadcn/ui 统一交互与明暗主题。
 
@@ -22,8 +22,8 @@ provid-mcp/
 │   ├── App.java                 # Spring Boot 启动与统一主密钥/状态库 Bean
 │   ├── platform/                # SQLite DDL、认证会话、主体、密钥、OAuth 数据表、Caller、审计、安全过滤
 │   ├── data/                    # 数据源方言 SPI、目录发布、指标/明细查询、血缘、通讯录同步
-│   ├── action/                  # 连接、Flow DSL/引擎、审批、幂等执行、SQL 绑定、附件导入
-│   └── api/                     # 平台 REST、数据域管理接口、动作域管理接口、MCP 16 工具与 OAuth 控制器
+│   ├── action/                  # 连接、Flow DSL/引擎、审批、幂等执行、SQL 绑定与协议节点
+│   └── api/                     # 平台 REST、数据域管理接口、动作域管理接口、MCP 12 工具与 OAuth 控制器
 ├── server/src/main/resources/   # application.yml、seed.json（演示草稿）、JDBC 方言 SPI 注册
 ├── web/                         # React 19 + Vite + Tailwind v4 + shadcn/ui + @xyflow/react
 ├── deploy/                      # Dockerfile、Dockerfile.runtime、compose.yaml、build.sh、notices.py
@@ -40,11 +40,11 @@ provid-mcp/
 
 主要表：
 
-- **平台**：`users`、`sessions`、`subjects`、`subject_action_grants`、`subject_import_grants`、`api_keys`、`oauth_grants`、`audit_logs`、`query_receipts`。
+- **平台**：`users`、`sessions`、`subjects`、`subject_action_grants`、`api_keys`、`oauth_grants`、`audit_logs`、`query_receipts`。
 - **数据域**：`state`（加密控制快照：数据源、数仓主体、绑定、目录同步状态）、`releases`、`release_upstreams`、`release_metrics`、`catalog_fts`、`grant_entries`、`lineage_nodes`、`lineage_edges`、`audit`。
-- **动作域**：`connections`、`flows`、`published_versions`、`executions`、`execution_guard`、`effect_log`、`idempotency_keys`、`approvals`、`async_waits`、`import_templates`、`import_jobs`、`import_rows`、`import_owners`、`import_claims`。
+- **动作域**：`connections`、`flows`、`published_versions`、`executions`、`execution_guard`、`effect_log`、`idempotency_keys`、`approvals`、`async_waits`。
 
-启动恢复护栏：中断的 `RUNNING` 执行与 `PROCESSING` 审批标记为 `RECONCILE`，不自动重发外部副作用；`PROCESSING` 异步等待标记为 `FAILED`，执行已不在 `WAITING_CALLBACK` 的 `PENDING` 等待标记为 `CANCELLED`；缺少发布版本的已发布流程退回 `DRAFT`。
+启动恢复护栏：中断的 `RUNNING` 执行与 `PROCESSING` 审批标记为 `RECONCILE`，不自动重发外部副作用；`PROCESSING` 异步等待标记为 `FAILED`，执行已不在 `WAITING_CALLBACK` 的 `PENDING` 等待标记为 `CANCELLED`；缺少发布版本的已发布流程退回 `DRAFT`。独立文件导入模块已移除，启动时会删除遗留的 `subject_import_grants`、`import_templates`、`import_jobs`、`import_rows`、`import_owners`、`import_claims` 表。
 
 ### 3.2 主密钥与信封
 
@@ -64,8 +64,7 @@ provid-mcp/
 - `users` 是控制台登录账号，支持 `ADMIN` / `OPERATOR` / `AUDITOR`，密码 BCrypt-12；登录生成随机令牌，数据库只存摘要，`pm_session` Cookie 为 HttpOnly + SameSite=Lax。
 - `subjects` 是业务主体，统一承载：
   - 数据域绑定（`subject/service -> principal` 与数据集、字段、行级区域）；
-  - 动作流程授权（`can_preview` / `can_execute`）；
-  - 导入模板授权（`can_preview` / `can_commit`）。
+  - 动作流程授权（`can_preview` / `can_execute`）。
 - `api_keys` 绑定主体，带 `scopes`（`mcp:read`、`mcp:sql`、`mcp:write`）、可选有效期与吊销标记；原文格式 `pmk_live_...`，仅存 SHA-256 摘要。
 - `oauth_grants` 保存授权码、访问令牌、刷新令牌摘要及 family/scope/PKCE challenge/client/redirect/resource/expires。刷新令牌轮换后复用旧值会删除整组 family；吊销个人密钥同步清除相关 OAuth 授权。
 
@@ -77,7 +76,7 @@ provid-mcp/
 有效权限 = 主体授权 ∩ 密钥 scope ∩ OAuth grant scope
 ```
 
-`Caller` 预先计算该主体在每个流程上的有效权限集合（`discover` / `preview` / `execute` / `status`）与每个导入模板权限（`preview` / `commit`）。`Can(flow, execute)` 与 `canImport(template, commit)` 同时检查 `mcp:write`；其余读取/预演检查 `mcp:read`。审批恢复时 `FlowService.recheck` 通过 `TokenService.caller(keyId)` 重新解析原密钥/原 OAuth family 的有效权限，确保撤权、吊销与范围收窄立即生效。
+`Caller` 预先计算该主体在每个流程上的有效权限集合（`discover` / `preview` / `execute` / `status`）。`Caller.can(flow, execute)` 检查 `mcp:write`，其余读取/预演检查 `mcp:read`。审批恢复时 `FlowService.recheck` 通过 `TokenService.caller(keyId)` 重新解析原密钥/原 OAuth family 的有效权限，确保撤权、吊销与范围收窄立即生效。
 
 数据域调用由 `DataActors.caller(subject, sql)` 生成统一 `Auth.Identity`（`sql` 来自调用方是否拥有 `mcp:sql`），源回执重放时按原主体与当前数据域用户状态重建身份。
 
@@ -86,7 +85,7 @@ provid-mcp/
 预注册单客户端模型：
 
 - 元数据：`/.well-known/oauth-protected-resource/mcp` 与 `/.well-known/oauth-authorization-server`，声明 `mcp:read mcp:sql mcp:write`。
-- 授权码 + PKCE S256；`/oauth/authorize` GET 跳转到中文授权确认页，POST 由前端以 Bearer 个人密钥调用并展示主体、流程、模板与请求范围；请求范围必须是个人密钥范围子集。
+- 授权码 + PKCE S256；`/oauth/authorize` GET 跳转到中文授权确认页，POST 由前端以 Bearer 个人密钥调用并展示主体、流程与请求范围；请求范围必须是个人密钥范围子集。
 - 访问令牌 15 分钟，刷新令牌 30 天且每次轮换；令牌请求必须携带 `resource` 与 `redirect_uri`，支持 Basic/Post 客户端认证或公共客户端。
 - 撤销 `/oauth/revoke` 按 family 删除授权；`/mcp` 返回 401 时带 `WWW-Authenticate: Bearer resource_metadata=...`。
 
@@ -94,9 +93,9 @@ provid-mcp/
 
 `McpProtocol` 注册单一 `HttpServletStatelessServerTransport` 于 `/mcp`，`serverInfo` 为 `provid-mcp` `0.1.0`，最大请求体 131072 字节。安全过滤器在进入 Servlet 前用 `TokenService` 认证 Bearer 并把 `Caller` 写入请求属性；长查询通过逐帧写入空白保持连接可写。
 
-`McpTools.Spec` 为每个工具注册名称、描述、输入 JSON Schema、域（data/action/import）与最低 scope；参数校验严格检查必填、未知字段、类型、范围与数组上限。错误统一为结构化 `{ok:false,error,message}`，响应同时提供 text content 与 structuredContent。
+`McpTools.Spec` 为每个工具注册名称、描述、输入 JSON Schema、域（data/action）与最低 scope；参数校验严格检查必填、未知字段、类型、范围与数组上限。错误统一为结构化 `{ok:false,error,message}`，响应同时提供 text content 与 structuredContent。
 
-工具清单与 Scope 见 README。所有工具调用要求 `mcp:read`；`run_select` 额外要求 `mcp:sql`；`execute_action`（非 dryRun）与 `commit_import` 额外要求 `mcp:write`。预演工具不需要写 scope。
+工具清单与 Scope 见 README。所有工具调用要求 `mcp:read`；`run_select` 额外要求 `mcp:sql`；`execute_action`（非 dryRun）额外要求 `mcp:write`。预演工具不需要写 scope。
 
 ## 6. 数据查询域
 
@@ -164,20 +163,20 @@ Action `SourceVerifier` 注入 `Queries` 并调用该方法，在预演、正式
 - 批准恢复前 `recheck` 重新解析密钥权限、确认主体未变、重新计算流程/输入计划摘要并执行来源核验；连接在快照中固定，配置变化返回 `PLAN_CHANGED`。异步回调恢复同样重新校验计划、密钥权限与来源。
 - 正式写入拒绝控制台重放；`RECONCILE` 明确提示人工核对。
 
-### 7.3 连接、SQL、协议节点与导入
+### 7.3 连接、SQL 与协议节点
 
 - `ConnectionRepository` 只存脱敏视图，凭据与连接 `options` 使用 AAD 绑定到连接 ID 的加密信封保存；创建/更新后状态为未验证，`ConnectionService.test` 对 HTTP/JDBC/TCP 及协议端口可达性执行探测并更新状态。
 - 动作 SQL 节点和补偿通过 `SqlCommand` 固定模板与 `PreparedStatement` 类型绑定（`BigDecimal`、`NULL`、含引号文本原样传递），仅接受声明模板与受限占位；默认期望影响一行，数量不符回滚事务。`jdbc_write` 按校验过的表名/列名构造参数化 INSERT，支持单行或最多 500 行批量并在同一事务内校验行数。
 - `data_query` 通过 `DataQueryService`（`DataQueryGateway`）以执行主体调用数据域 `Queries.run_select`；拒绝含模板/分号的静态 SQL，控制台管理员无业务主体授权时拒绝。
 - 协议节点：TCP（JDK Socket）、SFTP（JSch）、FTP（Commons Net）、HTTP 文件上传/下载、SMTP（Jakarta Mail）、Kafka 幂等生产者、RabbitMQ 发布确认、RocketMQ、Paho MQTT、JMS（JNDI 连接选项）；`dubbo` 等通过 `ConnectorPlugin` SPI 的 `ServiceLoader` 加载，插件不可用时目录标记 `available=false` 且发布校验拒绝。所有协议调用有超时与读写大小上限，不自动重试业务消息。
-- 文件导入在 `ImportService` 内存缓存预览 30 分钟，绑定 `subject|keyId` 与模板权限；`AttachmentReader` 仅允许可信 HTTPS 主机的 443 端口、不跟随跳转、限制大小；CSV/XLSX/XLS 解析后校验必填/数字/日期与表头；批次与明细共享同一 SQLite 事务，`import_claims` 保证同一预览幂等，保留文件行号。
+- 独立文件导入模块已删除（页面、模板/批次 API、4 个 MCP 导入工具、主体导入授权、附件下载器与 POI/CSV 解析依赖）；批量附件校验与交互确认不适合作为单一确定性动作节点，因此不新增 `file_import` 编排组件。通用文件传输由 `file_download` / `file_upload`、`sftp_*`、`ftp_*` 节点处理。
 
 ## 8. 控制台设计（shadcn/ui）
 
 - **主题**：`src/index.css` 使用 Tailwind v4 `@theme inline` 映射 shadcn CSS 变量（`--background`、`--card`、`--primary`、`--border`、`--ring` 等），保留蓝灰底色与青绿主强调色以及明暗双主题；React Flow 画布、节点边、控件与 Minimap 都读取同一套变量。
 - **组件**：`src/components/ui/` 维护 shadcn New York 风格组件（button、card、input、label、textarea、select、dialog、sheet、tabs、switch、table、badge、separator、dropdown-menu），全部基于 Radix 原语与 `cva` 变体。旧仓库手写大样式表与 Ant Design 不再存在。
 - **布局**：`AppShell` 提供桌面常驻侧栏、移动端 Sheet 抽屉、顶部栏、快速导航命令面板、主题与用户菜单；侧栏按概览/身份/数据/动作/治理分组，并显示待审批角标。
-- **页面**：16 个导航页面、横向流程编辑器、登录页与 OAuth 授权确认页覆盖统一 API；数据表格、弹窗、抽屉、开关、下拉选择、JSON 详情与 Toast 通知均使用统一组件。
+- **页面**：15 个导航页面、横向流程编辑器、登录页与 OAuth 授权确认页覆盖统一 API；数据表格、弹窗、抽屉、开关、下拉选择、JSON 详情与 Toast 通知均使用统一组件。
 - **流程编辑器**：横向最长路径布局（`lib/flow-layout.ts`），160×62 节点卡片与 76×34 开始/结束胶囊；节点库由 `GET /api/action/node-catalog` 动态生成并默认展开，按常用分组与「更多节点」分组折叠（入口触发、常用连接与写入、常用转换与控制默认展开；其余分组默认收起）。仅支持拖拽添加：拖到画布空白处按落点创建节点，拖到已有连线上会移除原连线、在落点插入节点并生成 `上游→新节点→下游` 两条连线（保留分支标签；补偿/异常边不拆线）。配置面板依据目录 `configSchema` 渲染快捷字段并保留 JSON 编辑，展示 `debugOnly` 与插件可用性徽标；另有横向整理、MCP 设置、来源核验配置、预演/运行、`WAITING_CALLBACK` 回调令牌/路径展示与节点追踪；拖动位置与连线保存到 DSL。
 - **执行记录**：支持 `WAITING_APPROVAL` 与 `WAITING_CALLBACK` 状态筛选，详情展示步骤追踪、副作用记录与回调等待提示。
 - **血缘图谱**：`@xyflow/react` 渲染已发布同源或实库拓扑子图，自动分层、小地图、控件、关系标签与节点详情。
@@ -187,12 +186,12 @@ Action `SourceVerifier` 注入 `Queries` 并调用该方法，在预演、正式
 - 单 JAR 内嵌前端静态资源与 `THIRD-PARTY.txt`；Dockerfile 多阶段构建，Dockerfile.runtime 复用已验证 JAR；Compose 单卷 `/app/data` 保存 SQLite。
 - 健康检查 `GET /api/health` 无需登录；其余管理 API 需要控制台会话；`/mcp` 需要 MCP Bearer 凭据。
 - 升级前停写并备份 SQLite 状态文件与主密钥；确认旧密文可解密后再切换程序。回退时保留新状态账本并核对已产生的外部副作用，避免直接用陈旧卷覆盖新业务结果。
-- 可选配置 PostgreSQL 托管策略参数、通讯录事件签名密钥、演示模式与附件主机白名单；生产应关闭演示模式并最小化网络暴露。
+- 可选配置 PostgreSQL 托管策略参数、通讯录事件签名密钥与演示模式；生产应关闭演示模式并最小化网络暴露。
 
 ## 10. 已知边界
 
 - 单实例单活动写入；未实现多副本协调、并行分支恢复与跨系统恰好一次。
 - 本轮未连接真实 PostgreSQL/MySQL/Doris 实例执行端到端查询与写入，仅有方言/计划/引擎单元测试与模拟数据域集成测试；托管策略与真实通讯录亦未实库验证。
-- 真实 ChatGPT 远程 OAuth 握手与签名附件下载尚未在公网 HTTPS 环境联调；附件预览仅在进程内存保留。
+- 真实 ChatGPT 远程 OAuth 握手尚未在公网 HTTPS 环境联调。
 - 来源回执重放会再次执行原受控查询并记录审计；依赖底层数据权限持续有效，不适用于聚合指标、多行、无批次或续页结果。
 - 本机 Docker daemon 未启动，本轮未执行容器镜像构建与 Compose 启动验证；Dockerfile 与 Compose 文件按已验证构建流程编写。

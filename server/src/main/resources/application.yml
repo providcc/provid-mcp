@@ -29,10 +29,8 @@ provid-mcp:
   client: ${PROVID_MCP_CLIENT:provid-mcp-local}
   redirect: ${PROVID_MCP_REDIRECT:}
   client-secret: ${PROVID_MCP_CLIENT_SECRET:}
-  file-hosts: ${PROVID_MCP_FILE_HOSTS:files.oaiusercontent.com}
   demo: ${PROVID_MCP_DEMO:false}
   session-hours: 24
-  import-cache-minutes: 30
   data:
     query-ms: 20000
     retention-days: 90

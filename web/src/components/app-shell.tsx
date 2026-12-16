@@ -23,7 +23,6 @@ import {
   Shield,
   ShieldCheck,
   Sun,
-  Upload,
   UserRound,
   UsersRound,
   Waypoints,
@@ -80,7 +79,6 @@ export const NAV_GROUPS: NavGroup[] = [
       { route: "connections", label: "下游连接", path: "/connections", icon: Cable },
       { route: "approvals", label: "审批中心", path: "/approvals", icon: ClipboardCheck },
       { route: "executions", label: "执行记录", path: "/executions", icon: Activity },
-      { route: "imports", label: "文件导入", path: "/imports", icon: Upload },
     ],
   },
   {
@@ -107,7 +105,6 @@ export const PAGE_TITLES: Record<PageName, string> = {
   connections: "下游连接",
   approvals: "审批中心",
   executions: "执行记录",
-  imports: "文件导入",
   audit: "审计日志",
   settings: "系统设置",
 };

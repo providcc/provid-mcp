@@ -40,7 +40,7 @@ export function OverviewPage({ overview, onChanged }: { overview: Overview | nul
     <PageContainer>
       <PageHeader
         title="统一工作台"
-        description="一个服务、一个 /mcp 入口、一把密钥：统一管理数据查询授权、业务动作审批与文件导入。"
+        description="一个服务、一个 /mcp 入口、一把密钥：统一管理数据查询授权与业务动作审批。"
         actions={
           <>
             <Button variant="outline" size="sm" asChild>
@@ -60,9 +60,9 @@ export function OverviewPage({ overview, onChanged }: { overview: Overview | nul
       </div>
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard label="数据源" value={o?.sources ?? 0} hint={`${o?.principals ?? 0} 个数仓主体 · ${o?.bindings ?? 0} 个绑定`} icon={Layers} />
-        <StatCard label="下游连接" value={o?.connections ?? 0} hint="HTTP / SOAP / JDBC / 通知" icon={Workflow} />
-        <StatCard label="导入模板" value={o?.importTemplates ?? 0} hint={`${o?.importJobs ?? 0} 个导入批次`} icon={KeyRound} />
-        <StatCard label="审计事件" value={audit.length > 0 ? "实时" : "—"} hint="查数、授权、审批、写入与导入统一追踪" icon={Activity} />
+        <StatCard label="下游连接" value={o?.connections ?? 0} hint="HTTP / SOAP / JDBC / 协议连接器" icon={Workflow} />
+        <StatCard label="个人密钥" value={o?.keys ?? 0} hint={`${o?.subjects ?? 0} 个业务主体`} icon={KeyRound} />
+        <StatCard label="审计事件" value={audit.length > 0 ? "实时" : "—"} hint="查数、授权、审批与动作写入统一追踪" icon={Activity} />
       </div>
 
       <div className="grid gap-4 xl:grid-cols-[1.2fr_1fr]">
@@ -142,7 +142,7 @@ export function OverviewPage({ overview, onChanged }: { overview: Overview | nul
       <SectionCard title="快速开始" description="按最小权限原则完成配置，再到对话客户端中通过 MCP 使用。">
         <div className="grid gap-3 md:grid-cols-3">
           {[
-            { step: "01", title: "创建业务主体", description: "主体统一关联数据绑定、动作流程和导入模板权限。", href: "#/subjects", cta: "管理主体" },
+            { step: "01", title: "创建业务主体", description: "主体统一关联数据绑定与动作流程权限。", href: "#/subjects", cta: "管理主体" },
             { step: "02", title: "配置数据源与流程", description: "接入外部 PostgreSQL / MySQL / Doris，或编排业务动作。", href: "#/data/sources", cta: "配置数据源" },
             { step: "03", title: "签发个人密钥", description: "选择 mcp:read / sql / write 范围，用于个人访问或 OAuth 授权。", href: "#/keys", cta: "签发密钥" },
           ].map((item) => (

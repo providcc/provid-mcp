@@ -2,7 +2,6 @@ package cc.provid.mcp.action.infra;
 
 
 import cc.provid.mcp.action.application.FlowService;
-import cc.provid.mcp.action.application.ImportService;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -21,15 +20,13 @@ public class BootstrapData implements ApplicationRunner {
 
     private final ConnectionRepository connections;
     private final FlowService flows;
-    private final ImportService imports;
     private final boolean demo;
     private final ObjectMapper json;
 
     public BootstrapData(ConnectionRepository connections, FlowService flows,
-                         ImportService imports, @org.springframework.beans.factory.annotation.Value("${provid-mcp.demo:false}") boolean demo, ObjectMapper json) {
+                         @org.springframework.beans.factory.annotation.Value("${provid-mcp.demo:false}") boolean demo, ObjectMapper json) {
         this.connections = connections;
         this.flows = flows;
-        this.imports = imports;
         this.demo = demo;
         this.json = json;
     }
@@ -61,6 +58,5 @@ public class BootstrapData implements ApplicationRunner {
         flows.seedFlows(seed.path("flows"));
         flows.seedExecutions(seed.path("executions"));
         flows.seedApprovals(seed.path("approvals"));
-        imports.seedTemplates(seed.path("importTemplates"));
     }
 }

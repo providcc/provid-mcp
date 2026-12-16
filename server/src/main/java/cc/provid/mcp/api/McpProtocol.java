@@ -1,8 +1,6 @@
 package cc.provid.mcp.api;
 
-import cc.provid.mcp.action.application.AttachmentReader;
 import cc.provid.mcp.action.application.FlowService;
-import cc.provid.mcp.action.application.ImportService;
 import cc.provid.mcp.action.application.McpActionService;
 import cc.provid.mcp.data.application.DataActors;
 import cc.provid.mcp.data.application.Queries;
@@ -23,7 +21,7 @@ import org.springframework.context.annotation.Configuration;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
-/** Unified stateless Streamable HTTP MCP endpoint with 16 tools and in-process source checks. */
+/** Unified stateless Streamable HTTP MCP endpoint with 12 tools and in-process source checks. */
 @Configuration
 public class McpProtocol {
 
@@ -41,8 +39,7 @@ public class McpProtocol {
     @Bean
     ServletRegistrationBean<HttpServletStatelessServerTransport> mcpServlet(
             Queries queries, DataActors dataActors, McpActionService actions, FlowService flows,
-            ImportService imports, AttachmentReader attachments, AuditService audit,
-            ObjectMapper json) {
+            AuditService audit, ObjectMapper json) {
         HttpServletStatelessServerTransport transport =
                 HttpServletStatelessServerTransport.builder()
                         .messageEndpoint("/mcp")
@@ -86,12 +83,6 @@ public class McpProtocol {
                             isError = Boolean.FALSE.equals(data.get("ok"));
                             recordActionAudit(audit, caller, tool, data, start);
                         }
-                        case "import" -> {
-                            if (tool.equals("commit_import")) requireScope(caller, "mcp:write");
-                            data = handleImport(tool, caller, args, imports, attachments);
-                            isError = Boolean.FALSE.equals(data.get("ok"));
-                            recordActionAudit(audit, caller, tool, data, start);
-                        }
                         default -> throw new Problem(400, "UNKNOWN_TOOL", "未知工具: " + tool);
                     }
                     return CallToolResult.builder()
@@ -100,11 +91,11 @@ public class McpProtocol {
                             .structuredContent(data)
                             .build();
                 } catch (Problem p) {
-                    if (spec.domain().equals("action") || spec.domain().equals("import"))
+                    if (spec.domain().equals("action"))
                         recordErrorAudit(audit, actor, spec.tool().name(), p.code(), start);
                     return errorResult(p.code(), p.getMessage());
                 } catch (Exception e) {
-                    if (spec.domain().equals("action") || spec.domain().equals("import"))
+                    if (spec.domain().equals("action"))
                         recordErrorAudit(audit, actor, spec.tool().name(), "SERVICE_UNAVAILABLE", start);
                     return errorResult("SERVICE_UNAVAILABLE", "服务暂不可用");
                 }
@@ -135,22 +126,6 @@ public class McpProtocol {
         };
     }
 
-    private static Map<String, Object> handleImport(String tool, Caller caller, Map<String, Object> args,
-                                                     ImportService imports, AttachmentReader attachments) {
-        return switch (tool) {
-            case "list_import_templates" -> imports.templates(caller);
-            case "preview_import" -> imports.preview(caller, requireArg(args, "templateId"),
-                    asMap(args.get("file")), attachments);
-            case "commit_import" -> {
-                if (!Boolean.TRUE.equals(args.get("confirm")))
-                    throw new Problem(400, "CONFIRM_REQUIRED", "请先获得用户明确确认");
-                yield imports.commit(caller, requireArg(args, "previewId"));
-            }
-            case "get_import_status" -> imports.status(caller, requireArg(args, "jobId"));
-            default -> throw new Problem(400, "UNKNOWN_TOOL", "未知工具: " + tool);
-        };
-    }
-
     private static void recordActionAudit(AuditService audit, Caller caller, String tool,
                                           Map<String, Object> data, long start) {
         if (caller == null) return;
@@ -161,11 +136,9 @@ public class McpProtocol {
             Map<String, Object> detail = new LinkedHashMap<>();
             if (!status.isBlank()) detail.put("status", status);
             if (data.get("executionId") != null) detail.put("executionId", data.get("executionId"));
-            if (data.get("previewId") != null) detail.put("previewId", data.get("previewId"));
-            if (data.get("jobId") != null) detail.put("jobId", data.get("jobId"));
-            String target = firstNonBlank(data.get("executionId"), data.get("action"), data.get("jobId"), data.get("templateId"));
-            String category = tool.contains("import") ? "IMPORT" : "ACTION_EXEC";
-            audit.record(caller.subject(), "SUBJECT", caller.subject(), category, tool, target,
+            if (data.get("approvalId") != null) detail.put("approvalId", data.get("approvalId"));
+            String target = firstNonBlank(data.get("executionId"), data.get("action"));
+            audit.record(caller.subject(), "SUBJECT", caller.subject(), "ACTION_EXEC", tool, target,
                     errorResult ? (error.isBlank() ? "ERROR" : error) : (status.isBlank() ? "OK" : status),
                     detail, "MCP", System.currentTimeMillis() - start);
         } catch (RuntimeException ignored) {
@@ -175,8 +148,7 @@ public class McpProtocol {
     private static void recordErrorAudit(AuditService audit, String actor, String tool, String code, long start) {
         if (actor == null) return;
         try {
-            String category = tool.contains("import") ? "IMPORT" : "ACTION_EXEC";
-            audit.record(actor, "SUBJECT", actor, category, tool, null, code, null, "MCP",
+            audit.record(actor, "SUBJECT", actor, "ACTION_EXEC", tool, null, code, null, "MCP",
                     System.currentTimeMillis() - start);
         } catch (RuntimeException ignored) {
         }

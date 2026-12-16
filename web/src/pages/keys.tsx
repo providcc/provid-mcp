@@ -16,7 +16,7 @@ import type { KeyRecord, Subject } from "@/types";
 const scopeItems = [
   { value: "mcp:read", label: "mcp:read", description: "工具发现、读取、预演、查询状态（必需）" },
   { value: "mcp:sql", label: "mcp:sql", description: "允许受控明细查询 run_select" },
-  { value: "mcp:write", label: "mcp:write", description: "允许正式执行动作与确认提交导入" },
+  { value: "mcp:write", label: "mcp:write", description: "允许正式执行动作" },
 ];
 
 export function KeysPage({ onChanged }: { onChanged: () => void }) {
@@ -187,7 +187,7 @@ export function KeysPage({ onChanged }: { onChanged: () => void }) {
         <DialogContent>
           <DialogHeader>
             <DialogTitle>签发个人访问密钥</DialogTitle>
-            <DialogDescription>密钥将绑定到所选业务主体。主体还需要具备对应的流程或模板授权才能使用全部能力。</DialogDescription>
+            <DialogDescription>密钥将绑定到所选业务主体。主体还需要具备对应的流程授权才能使用全部能力。</DialogDescription>
           </DialogHeader>
           <div className="space-y-4 border-y border-border px-5 py-4">
             <Field label="密钥名称">

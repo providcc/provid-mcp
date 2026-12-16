@@ -10,25 +10,18 @@ import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { api } from "@/lib/api";
 import { formatDate } from "@/lib/format";
-import type { FlowRecord, ImportTemplateRecord, Subject } from "@/types";
+import type { FlowRecord, Subject } from "@/types";
 
 type FlowGrant = { flowId: string; preview: boolean; execute: boolean };
-type TemplateGrant = { templateId: string; preview: boolean; commit: boolean };
 
 function emptyFlowGrants(flows: FlowRecord[], current: Subject["flows"]): FlowGrant[] {
   const map = new Map(current.map((g) => [g.flowId, g]));
   return flows.map((f) => map.get(f.id) ?? { flowId: f.id, preview: false, execute: false });
 }
 
-function emptyTemplateGrants(templates: ImportTemplateRecord[], current: Subject["templates"]): TemplateGrant[] {
-  const map = new Map(current.map((g) => [g.templateId, g]));
-  return templates.map((t) => map.get(t.id) ?? { templateId: t.id, preview: false, commit: false });
-}
-
 export function SubjectsPage({ onChanged }: { onChanged: () => void }) {
   const [subjects, setSubjects] = useState<Subject[]>([]);
   const [flows, setFlows] = useState<FlowRecord[]>([]);
-  const [templates, setTemplates] = useState<ImportTemplateRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editing, setEditing] = useState<Subject | null>(null);
@@ -36,20 +29,17 @@ export function SubjectsPage({ onChanged }: { onChanged: () => void }) {
   const [description, setDescription] = useState("");
   const [enabled, setEnabled] = useState(true);
   const [flowGrants, setFlowGrants] = useState<FlowGrant[]>([]);
-  const [templateGrants, setTemplateGrants] = useState<TemplateGrant[]>([]);
   const [saving, setSaving] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [s, f, t] = await Promise.all([
+      const [s, f] = await Promise.all([
         api<Subject[]>("/api/subjects"),
         api<FlowRecord[]>("/api/action/flows"),
-        api<ImportTemplateRecord[]>("/api/action/imports/templates"),
       ]);
       setSubjects(s);
       setFlows(f);
-      setTemplates(t);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "加载主体失败");
     } finally {
@@ -67,7 +57,6 @@ export function SubjectsPage({ onChanged }: { onChanged: () => void }) {
     setDescription("");
     setEnabled(true);
     setFlowGrants(flows.map((f) => ({ flowId: f.id, preview: false, execute: false })));
-    setTemplateGrants(templates.map((t) => ({ templateId: t.id, preview: false, commit: false })));
     setDialogOpen(true);
   }
 
@@ -77,7 +66,6 @@ export function SubjectsPage({ onChanged }: { onChanged: () => void }) {
     setDescription(subject.description);
     setEnabled(subject.enabled);
     setFlowGrants(emptyFlowGrants(flows, subject.flows));
-    setTemplateGrants(emptyTemplateGrants(templates, subject.templates));
     setDialogOpen(true);
   }
 
@@ -90,19 +78,18 @@ export function SubjectsPage({ onChanged }: { onChanged: () => void }) {
     setSaving(true);
     try {
       const selectedFlows = flowGrants.filter((g) => g.preview || g.execute);
-      const selectedTemplates = templateGrants.filter((g) => g.preview || g.commit);
       if (editing) {
         await api(`/api/subjects/${encodeURIComponent(editing.name)}`, {
           method: "PUT",
-          body: { description: description.trim(), enabled, flows: selectedFlows, templates: selectedTemplates },
+          body: { description: description.trim(), enabled, flows: selectedFlows },
         });
         toast.success("主体权限已更新");
       } else {
         await api("/api/subjects", { method: "POST", body: { name: name.trim(), description: description.trim() } });
-        if (selectedFlows.length || selectedTemplates.length) {
+        if (selectedFlows.length) {
           await api(`/api/subjects/${encodeURIComponent(name.trim())}`, {
             method: "PUT",
-            body: { enabled: true, flows: selectedFlows, templates: selectedTemplates },
+            body: { enabled: true, flows: selectedFlows },
           });
         }
         toast.success("业务主体已创建");
@@ -130,13 +117,12 @@ export function SubjectsPage({ onChanged }: { onChanged: () => void }) {
   }
 
   const flowName = useMemo(() => new Map(flows.map((f) => [f.id, f.name])), [flows]);
-  const templateName = useMemo(() => new Map(templates.map((t) => [t.id, t.name])), [templates]);
 
   return (
     <PageContainer>
       <PageHeader
         title="主体与权限"
-        description="业务主体统一承载数据绑定、动作流程权限和导入模板权限；MCP 调用按主体、密钥与 OAuth 范围取交集。"
+        description="业务主体统一承载数据绑定与动作流程权限；MCP 调用按主体、密钥与 OAuth 范围取交集。"
         actions={
           <>
             <Button variant="outline" size="sm" onClick={() => void load()}>
@@ -161,7 +147,6 @@ export function SubjectsPage({ onChanged }: { onChanged: () => void }) {
                   <TableHead>主体</TableHead>
                   <TableHead>数据绑定</TableHead>
                   <TableHead>动作流程权限</TableHead>
-                  <TableHead>导入模板权限</TableHead>
                   <TableHead>状态</TableHead>
                   <TableHead className="text-right">操作</TableHead>
                 </TableRow>
@@ -200,22 +185,7 @@ export function SubjectsPage({ onChanged }: { onChanged: () => void }) {
                         </div>
                       )}
                     </TableCell>
-                    <TableCell>
-                      {s.templates.length === 0 ? (
-                        <span className="text-muted-foreground">未授权</span>
-                      ) : (
-                        <div className="space-y-1">
-                          {s.templates.map((g) => (
-                            <div key={g.templateId} className="flex flex-wrap items-center gap-1 text-[11px]">
-                              <span>{templateName.get(g.templateId) ?? g.templateId}</span>
-                              {g.preview ? <BadgeLike>预览</BadgeLike> : null}
-                              {g.commit ? <BadgeLike>提交</BadgeLike> : null}
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </TableCell>
-                    <TableCell>{s.enabled ? <StatusBadge value="PUBLISHED" /> : <StatusBadge value="REJECTED" />}</TableCell>
+                    <TableCell><StatusBadge value={s.enabled ? "PUBLISHED" : "REJECTED"} /></TableCell>
                     <TableCell>
                       <div className="flex justify-end gap-1">
                         <Button variant="ghost" size="icon-sm" title="编辑权限" onClick={() => openEdit(s)}>
@@ -238,7 +208,7 @@ export function SubjectsPage({ onChanged }: { onChanged: () => void }) {
         <DialogContent className="max-w-2xl">
           <DialogHeader>
             <DialogTitle>{editing ? `编辑主体 · ${editing.name}` : "新建业务主体"}</DialogTitle>
-            <DialogDescription>主体权限与密钥范围取交集；未选中的流程或模板不会被该主体调用。</DialogDescription>
+            <DialogDescription>主体权限与密钥范围取交集；未选中的流程不会被该主体调用。</DialogDescription>
           </DialogHeader>
           <div className="max-h-[62vh] space-y-4 overflow-y-auto border-y border-border px-5 py-4">
             <div className="grid gap-3 sm:grid-cols-2">
@@ -308,56 +278,6 @@ export function SubjectsPage({ onChanged }: { onChanged: () => void }) {
                 </div>
               )}
               <p className="mt-1.5 text-[11px] text-muted-foreground">正式执行还需要密钥或 OAuth 授权包含 <code className="font-mono">mcp:write</code>。</p>
-            </div>
-
-            <div>
-              <div className="mb-2 text-xs font-semibold">文件导入模板授权</div>
-              {templates.length === 0 ? (
-                <p className="text-xs text-muted-foreground">暂无导入模板，请先在「文件导入」中创建。</p>
-              ) : (
-                <div className="overflow-hidden rounded-md border border-border">
-                  <table className="w-full text-xs">
-                    <thead className="border-b border-border bg-muted/35 text-[11px] text-muted-foreground">
-                      <tr>
-                        <th className="px-3 py-2 text-left font-medium">模板</th>
-                        <th className="px-3 py-2 text-center font-medium">附件预览</th>
-                        <th className="px-3 py-2 text-center font-medium">确认提交</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-border/70">
-                      {templates.map((t) => {
-                        const grant = templateGrants.find((g) => g.templateId === t.id) ?? { templateId: t.id, preview: false, commit: false };
-                        return (
-                          <tr key={t.id}>
-                            <td className="px-3 py-2">
-                              <div className="font-medium">{t.name}</div>
-                              <div className="font-mono text-[10px] text-muted-foreground">{t.id} · {t.columns.length} 列</div>
-                            </td>
-                            <td className="px-3 py-2 text-center">
-                              <Switch checked={grant.preview} onCheckedChange={(v) => setTemplateGrants((list) => {
-                                const next = [...list];
-                                const i = next.findIndex((g) => g.templateId === t.id);
-                                const item = { ...(i >= 0 ? next[i] : { templateId: t.id, preview: false, commit: false }), preview: v };
-                                if (i >= 0) next[i] = item; else next.push(item);
-                                return next;
-                              })} aria-label={`${t.name} 预览`} />
-                            </td>
-                            <td className="px-3 py-2 text-center">
-                              <Switch checked={grant.commit} onCheckedChange={(v) => setTemplateGrants((list) => {
-                                const next = [...list];
-                                const i = next.findIndex((g) => g.templateId === t.id);
-                                const item = { ...(i >= 0 ? next[i] : { templateId: t.id, preview: false, commit: false }), commit: v };
-                                if (i >= 0) next[i] = item; else next.push(item);
-                                return next;
-                              })} aria-label={`${t.name} 提交`} />
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              )}
             </div>
           </div>
           <DialogFooter>

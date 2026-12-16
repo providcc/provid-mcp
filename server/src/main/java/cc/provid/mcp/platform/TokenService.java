@@ -163,16 +163,8 @@ public class TokenService {
                     }
                     if (!rights.isEmpty()) flowRights.put(rs.getString("flow_id"), Collections.unmodifiableSet(rights));
                 }, key.subject());
-        Map<String, Set<String>> templateRights = new LinkedHashMap<>();
-        jdbc.query("SELECT template_id,can_preview,can_commit FROM subject_import_grants WHERE subject=?",
-                rs -> {
-                    Set<String> rights = new LinkedHashSet<>();
-                    if (rs.getInt("can_preview") != 0) rights.add("preview");
-                    if (rs.getInt("can_commit") != 0) rights.add("commit");
-                    if (!rights.isEmpty()) templateRights.put(rs.getString("template_id"), Collections.unmodifiableSet(rights));
-                }, key.subject());
         return new Caller(callerKeyId, key.subject(), Collections.unmodifiableSet(scopes),
-                Collections.unmodifiableMap(flowRights), Collections.unmodifiableMap(templateRights));
+                Collections.unmodifiableMap(flowRights));
     }
 
     private void touch(String keyId) {

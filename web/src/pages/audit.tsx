@@ -17,7 +17,6 @@ const categoryLabel: Record<string, string> = {
   DATA_GOVERNANCE: "数据治理",
   ACTION_EXEC: "动作执行",
   ACTION_GOVERNANCE: "动作治理",
-  IMPORT: "文件导入",
   GOVERNANCE: "平台治理",
 };
 
@@ -55,7 +54,7 @@ export function AuditPage() {
     <PageContainer>
       <PageHeader
         title="审计日志"
-        description="统一展示平台治理操作（用户、主体、密钥、流程、连接）与数据域查询、动作执行、审批及导入事件。"
+        description="统一展示平台治理操作（用户、主体、密钥、流程、连接）与数据域查询、动作执行及审批事件。"
         actions={
           <Button variant="outline" size="sm" onClick={() => void load()}>
             <RefreshCw className="size-3.5" /> 刷新

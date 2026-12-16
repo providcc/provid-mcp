@@ -46,14 +46,6 @@ public class Database {
               PRIMARY KEY(subject, flow_id)
             )""",
             """
-            CREATE TABLE IF NOT EXISTS subject_import_grants (
-              subject TEXT NOT NULL,
-              template_id TEXT NOT NULL,
-              can_preview INTEGER NOT NULL DEFAULT 0,
-              can_commit INTEGER NOT NULL DEFAULT 0,
-              PRIMARY KEY(subject, template_id)
-            )""",
-            """
             CREATE TABLE IF NOT EXISTS api_keys (
               id TEXT PRIMARY KEY,
               name TEXT NOT NULL,
@@ -112,8 +104,6 @@ public class Database {
               execution_id TEXT NOT NULL, node_id TEXT NOT NULL, state TEXT NOT NULL,
               PRIMARY KEY(execution_id,node_id)
             )""",
-            "CREATE TABLE IF NOT EXISTS import_owners (job_id TEXT PRIMARY KEY, owner TEXT NOT NULL)",
-            "CREATE TABLE IF NOT EXISTS import_claims (preview_id TEXT PRIMARY KEY, job_id TEXT NOT NULL)",
             "CREATE TABLE IF NOT EXISTS published_versions (flow_id TEXT PRIMARY KEY, revision TEXT NOT NULL, tool_name TEXT UNIQUE)",
             """
             CREATE TABLE IF NOT EXISTS connections (
@@ -190,34 +180,6 @@ public class Database {
               PRIMARY KEY (flow_id, idem_key)
             )""",
             """
-            CREATE TABLE IF NOT EXISTS import_templates (
-              id TEXT PRIMARY KEY,
-              name TEXT NOT NULL,
-              description TEXT,
-              columns_json TEXT NOT NULL,
-              created_at TEXT NOT NULL
-            )""",
-            """
-            CREATE TABLE IF NOT EXISTS import_jobs (
-              id TEXT PRIMARY KEY,
-              template_id TEXT NOT NULL,
-              template_name TEXT NOT NULL,
-              file_name TEXT NOT NULL,
-              status TEXT NOT NULL,
-              total_rows INTEGER NOT NULL DEFAULT 0,
-              valid_rows INTEGER NOT NULL DEFAULT 0,
-              error_rows INTEGER NOT NULL DEFAULT 0,
-              errors_json TEXT,
-              created_at TEXT NOT NULL
-            )""",
-            """
-            CREATE TABLE IF NOT EXISTS import_rows (
-              id TEXT PRIMARY KEY,
-              job_id TEXT NOT NULL,
-              row_no INTEGER NOT NULL,
-              row_json TEXT NOT NULL
-            )""",
-            """
             CREATE TABLE IF NOT EXISTS async_waits (
               token_hash TEXT PRIMARY KEY,
               execution_id TEXT NOT NULL,
@@ -239,6 +201,11 @@ public class Database {
         this.jdbc = jdbc;
         configureSqlite();
         for (String ddl : SCHEMA) jdbc.execute(ddl);
+        // The standalone file-import module has been removed; drop its legacy tables.
+        for (String legacy : List.of("subject_import_grants", "import_claims", "import_owners",
+                "import_rows", "import_jobs", "import_templates")) {
+            jdbc.execute("DROP TABLE IF EXISTS " + legacy);
+        }
         jdbc.execute("CREATE INDEX IF NOT EXISTS preview_lookup ON execution_guard(key_id,flow_id,input_hash,revision)");
         jdbc.execute("CREATE INDEX IF NOT EXISTS executions_recent ON executions(created_at,id)");
         // Single-instance state: never automatically resubmit an interrupted external effect.

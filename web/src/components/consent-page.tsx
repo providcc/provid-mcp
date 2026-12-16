@@ -9,7 +9,6 @@ import { Badge } from "@/components/ui/badge";
 type Grant = {
   subject: string;
   flows: string[];
-  templates: string[];
   permissions: string[];
   scopes: string[];
   scope: string;
@@ -21,7 +20,7 @@ type Grant = {
 const scopeLabel: Record<string, string> = {
   "mcp:read": "读取与预演",
   "mcp:sql": "明细 SQL 查询",
-  "mcp:write": "正式写入与提交导入",
+  "mcp:write": "正式执行业务动作",
 };
 
 export function ConsentPage() {
@@ -113,12 +112,6 @@ export function ConsentPage() {
                   <>
                     <dt className="text-muted-foreground">流程</dt>
                     <dd className="break-all">{grant.flows.join("、")}</dd>
-                  </>
-                ) : null}
-                {grant.templates.length > 0 ? (
-                  <>
-                    <dt className="text-muted-foreground">导入模板</dt>
-                    <dd className="break-all">{grant.templates.join("、")}</dd>
                   </>
                 ) : null}
               </dl>

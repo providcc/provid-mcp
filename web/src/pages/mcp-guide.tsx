@@ -10,7 +10,7 @@ import type { McpMeta } from "@/types";
 const scopeLabels: Record<string, string> = {
   "mcp:read": "读取与预演",
   "mcp:sql": "明细 SQL 查询",
-  "mcp:write": "正式写入与提交导入",
+  "mcp:write": "正式执行业务动作",
 };
 
 function CopyLine({ label, value }: { label: string; value: string }) {
@@ -55,7 +55,6 @@ export function McpGuidePage() {
     return [
       { domain: "data", title: "数据查询工具（7）", items: groups.data ?? [] },
       { domain: "action", title: "业务动作工具（5）", items: groups.action ?? [] },
-      { domain: "import", title: "文件导入工具（4）", items: groups.import ?? [] },
     ];
   }, [meta]);
 
@@ -66,7 +65,7 @@ export function McpGuidePage() {
     <PageContainer>
       <PageHeader
         title="MCP 接入指南"
-        description="对外仅保留一个 /mcp Streamable HTTP 入口，支持 OAuth 2.0 与个人访问密钥。文件导入在对话附件中完成。"
+        description="对外仅保留一个 /mcp Streamable HTTP 入口，支持 OAuth 2.0 与个人访问密钥。"
         actions={
           <Button size="sm" asChild>
             <a href="#/keys">
@@ -105,13 +104,13 @@ export function McpGuidePage() {
               <code className="font-mono">{meta.tokenEndpoint}</code> 换取访问令牌。访问令牌 15 分钟有效，刷新令牌 30 天且每次轮换；复用旧刷新令牌会撤销整组授权。
             </p>
             <p className="text-[11px] leading-relaxed text-muted-foreground">
-              也可以直接使用个人访问密钥（<code className="font-mono">Authorization: Bearer pmk_live_...</code>）连接。个人密钥不会自动获得新增流程或模板权限。
+              也可以直接使用个人访问密钥（<code className="font-mono">Authorization: Bearer pmk_live_...</code>）连接。个人密钥不会自动获得新增流程权限。
             </p>
           </div>
         </SectionCard>
       </div>
 
-      <SectionCard title="工具目录" description={`共 ${meta.tools.length} 个工具：7 个数据查询、5 个业务动作、4 个文件导入。`}>
+      <SectionCard title="工具目录" description={`共 ${meta.tools.length} 个工具：7 个数据查询、5 个业务动作。`}>
         <div className="space-y-4">
           {grouped.map((group) => (
             <div key={group.domain}>
@@ -150,15 +149,6 @@ export function McpGuidePage() {
             </div>
           ))}
         </div>
-      </SectionCard>
-
-      <SectionCard title="文件导入示例" description="在支持附件传递的对话客户端中上传 CSV / XLSX / XLS，并通过工具元数据自动填充临时下载地址。">
-        <ol className="list-decimal space-y-1.5 pl-5 text-xs leading-relaxed text-muted-foreground">
-          <li>在「主体与权限」中为业务主体授予导入模板的预览与提交权限。</li>
-          <li>在「文件导入」创建模板，定义列名、中文标签、必填和类型（文本 / 数字 / 日期）。</li>
-          <li>在对话中附加表格文件，要求模型按模板预览；确认有效行和错误行后，再明确回复确认提交。</li>
-          <li>提交结果会生成本地导入批次与逐行快照，可要求模型通过 <code className="font-mono">get_import_status</code> 查询回执。</li>
-        </ol>
       </SectionCard>
     </PageContainer>
   );

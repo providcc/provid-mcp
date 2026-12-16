@@ -58,7 +58,7 @@ export function LoginPage({ onSuccess }: { onSuccess: () => void }) {
           </div>
           <h1 className="text-lg font-semibold tracking-tight">登录控制台</h1>
           <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-            管理数据查询授权、业务流程、人工审批、文件导入与统一审计。
+            管理数据查询授权、业务流程、人工审批与统一审计。
           </p>
           <form className="mt-5 space-y-3.5" onSubmit={submit}>
             <div className="space-y-1.5">

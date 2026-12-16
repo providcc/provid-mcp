@@ -111,7 +111,7 @@ public final class PlatformOAuthController {
         if (!caller.scopes().containsAll(requested))
             throw new Problem(400, "invalid_scope", "个人密钥权限不足以授予所请求的范围");
         if (!"yes".equals(f.get("approve")))
-            return Map.of("subject", caller.subject(), "flows", caller.flows(), "templates", caller.templates(),
+            return Map.of("subject", caller.subject(), "flows", caller.flows(),
                     "permissions", caller.rights(), "scopes", caller.scopes(), "scope", scope,
                     "client", client, "redirect", redirect, "issuer", issuer);
         db.update("DELETE FROM oauth_grants WHERE expires<=?", now());

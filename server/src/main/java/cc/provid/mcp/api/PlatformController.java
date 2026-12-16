@@ -138,8 +138,6 @@ public class PlatformController {
         out.put("connections", action.getOrDefault("connections", 0));
         out.put("pendingApprovals", action.getOrDefault("pendingApprovals", 0));
         out.put("executions", action.getOrDefault("executions", 0));
-        out.put("importJobs", action.getOrDefault("importJobs", 0));
-        out.put("importTemplates", count("SELECT COUNT(*) FROM import_templates"));
         out.put("reconcile", count("SELECT COUNT(*) FROM executions WHERE status='RECONCILE'"));
         return out;
     }

@@ -21,7 +21,6 @@ import { StudioPage } from "@/pages/studio";
 import { ConnectionsPage } from "@/pages/connections";
 import { ApprovalsPage } from "@/pages/approvals";
 import { ExecutionsPage } from "@/pages/executions";
-import { ImportsPage } from "@/pages/imports";
 import { AuditPage } from "@/pages/audit";
 import { SettingsPage } from "@/pages/settings";
 import type { Overview, UserInfo } from "@/types";
@@ -80,9 +79,6 @@ function ConsoleShell({
       break;
     case "executions":
       page = <ExecutionsPage />;
-      break;
-    case "imports":
-      page = <ImportsPage onChanged={refreshShell} />;
       break;
     case "audit":
       page = <AuditPage />;

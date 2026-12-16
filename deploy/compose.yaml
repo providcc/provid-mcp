@@ -13,7 +13,6 @@ services:
       PROVID_MCP_CLIENT: "${PROVID_MCP_CLIENT:-provid-mcp-local}"
       PROVID_MCP_REDIRECT: "${PROVID_MCP_REDIRECT:-}"
       PROVID_MCP_CLIENT_SECRET: "${PROVID_MCP_CLIENT_SECRET:-}"
-      PROVID_MCP_FILE_HOSTS: "${PROVID_MCP_FILE_HOSTS:-files.oaiusercontent.com}"
       PROVID_MCP_DEMO: "${PROVID_MCP_DEMO:-false}"
       PROVID_MCP_DB_PATH: /app/data/provid-mcp.db
       PROVID_MCP_MANAGED_TARGET: "${PROVID_MCP_MANAGED_TARGET:-}"

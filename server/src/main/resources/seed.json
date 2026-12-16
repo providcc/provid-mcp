@@ -1058,51 +1058,5 @@
         }
       ]
     }
-  ],
-  "importTemplates": [
-    {
-      "id": "tpl_supplier_master",
-      "name": "供应商主数据导入",
-      "description": "批量导入供应商档案（编码、名称、税号、银行账号、信用额度），校验后落入平台导入批次。",
-      "createdAt": "2026-12-01T08:00:00Z",
-      "columns": [
-        {
-          "name": "supplierCode",
-          "label": "供应商编码",
-          "required": true,
-          "type": "string"
-        },
-        {
-          "name": "supplierName",
-          "label": "供应商名称",
-          "required": true,
-          "type": "string"
-        },
-        {
-          "name": "taxNo",
-          "label": "纳税人识别号",
-          "required": false,
-          "type": "string"
-        },
-        {
-          "name": "bankAccount",
-          "label": "银行账号",
-          "required": true,
-          "type": "string"
-        },
-        {
-          "name": "createdDate",
-          "label": "合作起始日期",
-          "required": false,
-          "type": "date"
-        },
-        {
-          "name": "creditLimit",
-          "label": "信用额度(元)",
-          "required": false,
-          "type": "number"
-        }
-      ]
-    }
   ]
 }

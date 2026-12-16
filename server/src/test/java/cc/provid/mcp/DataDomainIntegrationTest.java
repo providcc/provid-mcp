@@ -295,7 +295,7 @@ class DataDomainIntegrationTest {
         assertEquals(200, put.status(), put.body());
 
         Resp grant = call(admin, "PUT", "/api/subjects/alice",
-                Map.of("flows", List.of(Map.of("flowId", flowId, "preview", true, "execute", true)), "templates", List.of()),
+                Map.of("flows", List.of(Map.of("flowId", flowId, "preview", true, "execute", true))),
                 null, "application/json", null);
         assertEquals(200, grant.status(), grant.body());
         Resp key = call(admin, "POST", "/api/keys", Map.of("name", "alice action key", "subject", "alice",

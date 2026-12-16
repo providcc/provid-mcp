@@ -145,10 +145,10 @@ public final class DubboConnectorPlugin implements ConnectorPlugin {
 
 ## 6. 验证
 
-- 自动化测试 36 项通过：
+- 自动化测试 35 项通过：
   - `NodeEngineTest`（5）：声明式转换/变量/过滤/合并/拆分/模板/裁剪执行、草稿节点运行、审批恢复重建变量、目录与拒绝策略、SQL/查询/表名/异步超时校验、`delay` 有界等待与预演跳过。
   - `NodeFeatureIntegrationTest`（5）：节点目录与插件/草稿/未知节点发布护栏；异步回调持久化、一次性恢复与重放/伪造拒绝；子流程发布、环/审批子流程拒绝与版本摘要变更 `PLAN_CHANGED`；TCP 回显与 HTTP 文件上传/下载；SQLite 夹具上的 `jdbc_write`、`sql_execute` 与批量写入。
-  - 既有平台/数据域/动作/方言测试共 26 项继续通过（`UnifiedIntegrationTest` 5、`DataDomainIntegrationTest` 4、`FlowEngineTest` 4、`SeriesPolicyTest` 2、`DorisDialectTest` 3、`MysqlDialectTest` 3、`ExprEvaluatorTest` 3、`SqlCommandTest` 2）。
+  - 既有平台/数据域/动作/方言测试共 25 项继续通过（`UnifiedIntegrationTest` 4、`DataDomainIntegrationTest` 4、`FlowEngineTest` 4、`SeriesPolicyTest` 2、`DorisDialectTest` 3、`MysqlDialectTest` 3、`ExprEvaluatorTest` 3、`SqlCommandTest` 2）。
 - 前端 `pnpm --dir web build`（`tsc --noEmit` + Vite 构建）通过。
 - 本机 JAR 运行时与无头 Chromium 回归见 [ACCEPTANCE.md](ACCEPTANCE.md)。
 

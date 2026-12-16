@@ -821,7 +821,6 @@ public class FlowService {
         m.put("connections", count("SELECT COUNT(*) FROM connections"));
         m.put("pendingApprovals", count("SELECT COUNT(*) FROM approvals WHERE status = 'PENDING'"));
         m.put("executions", count("SELECT COUNT(*) FROM executions"));
-        m.put("importJobs", count("SELECT COUNT(*) FROM import_jobs"));
         m.put("apiKeys", count("SELECT COUNT(*) FROM api_keys WHERE revoked = 0"));
         return m;
     }

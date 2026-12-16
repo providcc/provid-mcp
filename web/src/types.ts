@@ -21,8 +21,6 @@ export type Overview = {
   connections: number;
   pendingApprovals: number;
   executions: number;
-  importJobs: number;
-  importTemplates: number;
   reconcile: number;
 };
 
@@ -33,7 +31,6 @@ export type Subject = {
   createdAt: string;
   updatedAt: string;
   flows: { flowId: string; preview: boolean; execute: boolean }[];
-  templates: { templateId: string; preview: boolean; commit: boolean }[];
   dataBindings: Record<string, string>;
 };
 
@@ -219,28 +216,6 @@ export type ApprovalRecord = {
   createdAt: string;
   resolvedAt?: string | null;
   resolvedBy?: string | null;
-};
-
-export type ImportTemplateRecord = {
-  id: string;
-  name: string;
-  description: string;
-  columns: { name: string; label: string; required: boolean; type: "string" | "number" | "date" }[];
-  createdAt: string;
-};
-
-export type ImportJobRecord = {
-  id: string;
-  jobId?: string;
-  templateId: string;
-  templateName: string;
-  fileName: string;
-  status: string;
-  totalRows: number;
-  validRows: number;
-  errorRows: number;
-  subject?: string;
-  createdAt: string;
 };
 
 export type AuditRecord = {

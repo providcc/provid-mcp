@@ -15,7 +15,6 @@ export type PageName =
   | "connections"
   | "approvals"
   | "executions"
-  | "imports"
   | "audit"
   | "settings";
 
@@ -36,7 +35,6 @@ const SIMPLE: Record<string, PageName> = {
   "connections": "connections",
   "approvals": "approvals",
   "executions": "executions",
-  "imports": "imports",
   "audit": "audit",
   "settings": "settings",
 };

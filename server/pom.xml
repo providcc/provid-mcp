@@ -14,7 +14,7 @@
   <artifactId>provid-mcp</artifactId>
   <version>0.1.0</version>
   <name>Provid MCP</name>
-  <description>Unified enterprise data query, controlled business action and file import MCP gateway</description>
+  <description>Unified enterprise data query and controlled business action MCP gateway</description>
   <url>https://github.com/providcc/provid-mcp</url>
 
   <licenses>
@@ -27,8 +27,6 @@
   <properties>
     <java.version>21</java.version>
     <mcp.version>1.1.5</mcp.version>
-    <poi.version>5.4.1</poi.version>
-    <commons-csv.version>1.14.0</commons-csv.version>
   </properties>
 
   <dependencies>
@@ -67,16 +65,6 @@
       <groupId>org.mariadb.jdbc</groupId>
       <artifactId>mariadb-java-client</artifactId>
       <scope>runtime</scope>
-    </dependency>
-    <dependency>
-      <groupId>org.apache.poi</groupId>
-      <artifactId>poi-ooxml</artifactId>
-      <version>${poi.version}</version>
-    </dependency>
-    <dependency>
-      <groupId>org.apache.commons</groupId>
-      <artifactId>commons-csv</artifactId>
-      <version>${commons-csv.version}</version>
     </dependency>
     <dependency>
       <groupId>com.github.mwiede</groupId>

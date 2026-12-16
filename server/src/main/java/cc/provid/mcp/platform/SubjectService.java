@@ -13,7 +13,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/** Unified business subject: data bindings, action flow grants and import template grants. */
+/** Unified business subject: data bindings and action flow grants. */
 @Service
 @DependsOn("database")
 public class SubjectService {
@@ -70,16 +70,6 @@ public class SubjectService {
                     flows.add(g);
                 }, name);
         m.put("flows", flows);
-        List<Map<String, Object>> templates = new ArrayList<>();
-        jdbc.query("SELECT template_id,can_preview,can_commit FROM subject_import_grants WHERE subject=? ORDER BY template_id",
-                rs -> {
-                    var g = new LinkedHashMap<String, Object>();
-                    g.put("templateId", rs.getString("template_id"));
-                    g.put("preview", rs.getInt("can_preview") != 0);
-                    g.put("commit", rs.getInt("can_commit") != 0);
-                    templates.add(g);
-                }, name);
-        m.put("templates", templates);
         Map<String, Object> bindings = store.read(s -> {
             Map<String, Object> b = new LinkedHashMap<>();
             String prefix = name + "/";
@@ -130,23 +120,6 @@ public class SubjectService {
                 if (!preview && !execute) continue;
                 jdbc.update("INSERT OR REPLACE INTO subject_action_grants(subject,flow_id,can_preview,can_execute) VALUES(?,?,?,?)",
                         name, flowId, preview ? 1 : 0, execute ? 1 : 0);
-            }
-        }
-        if (body.containsKey("templates")) {
-            Object raw = body.get("templates");
-            if (!(raw instanceof List<?> list)) throw new Problem(400, "INVALID_GRANTS", "templates 必须是数组");
-            jdbc.update("DELETE FROM subject_import_grants WHERE subject=?", name);
-            for (Object item : list) {
-                if (!(item instanceof Map<?, ?> g)) throw new Problem(400, "INVALID_GRANTS");
-                String templateId = str(g.get("templateId")).trim();
-                if (templateId.isEmpty()) continue;
-                Integer count = jdbc.queryForObject("SELECT COUNT(*) FROM import_templates WHERE id=?", Integer.class, templateId);
-                if (count == null || count == 0) throw new Problem(400, "UNKNOWN_TEMPLATE", "导入模板不存在: " + templateId);
-                boolean preview = bool(g.containsKey("preview") ? g.get("preview") : g.get("canPreview"));
-                boolean commit = bool(g.containsKey("commit") ? g.get("commit") : g.get("canCommit"));
-                if (!preview && !commit) continue;
-                jdbc.update("INSERT OR REPLACE INTO subject_import_grants(subject,template_id,can_preview,can_commit) VALUES(?,?,?,?)",
-                        name, templateId, preview ? 1 : 0, commit ? 1 : 0);
             }
         }
         syncDataUser(name, enabled);

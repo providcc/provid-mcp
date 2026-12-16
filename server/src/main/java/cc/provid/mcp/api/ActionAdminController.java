@@ -2,13 +2,11 @@ package cc.provid.mcp.api;
 
 import cc.provid.mcp.action.application.ConnectionService;
 import cc.provid.mcp.action.application.FlowService;
-import cc.provid.mcp.action.application.ImportService;
 import cc.provid.mcp.action.application.NodeCatalogService;
 import cc.provid.mcp.platform.AuditService;
 import cc.provid.mcp.platform.RequestActor;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.web.bind.annotation.*;
-
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -18,21 +16,19 @@ import java.util.Map;
 public class ActionAdminController {
     private final FlowService flows;
     private final ConnectionService connections;
-    private final ImportService imports;
     private final NodeCatalogService nodeCatalog;
     private final AuditService audit;
     private final String publicUrl;
     private final String client;
     private final String redirect;
 
-    public ActionAdminController(FlowService flows, ConnectionService connections, ImportService imports,
+    public ActionAdminController(FlowService flows, ConnectionService connections,
                                  NodeCatalogService nodeCatalog, AuditService audit,
                                  @Value("${provid-mcp.public-url:http://localhost:8080}") String publicUrl,
                                  @Value("${provid-mcp.client:provid-mcp-local}") String client,
                                  @Value("${provid-mcp.redirect:}") String redirect) {
         this.flows = flows;
         this.connections = connections;
-        this.imports = imports;
         this.nodeCatalog = nodeCatalog;
         this.audit = audit;
         this.publicUrl = publicUrl.replaceFirst("/$", "");
@@ -199,25 +195,4 @@ public class ActionAdminController {
         return result;
     }
 
-    /* ---------------- Imports ---------------- */
-
-    @GetMapping("/imports/templates")
-    public List<Map<String, Object>> listTemplates() {
-        RequestActor.current();
-        return imports.listTemplates();
-    }
-
-    @PostMapping("/imports/templates")
-    public Map<String, Object> createTemplate(@RequestBody(required = false) Map<String, Object> body) {
-        RequestActor.requireAdmin();
-        var created = imports.createTemplate(body == null ? Map.of() : body);
-        log("import_template.create", String.valueOf(created.get("id")), Map.of("name", String.valueOf(created.get("name"))));
-        return created;
-    }
-
-    @GetMapping("/imports/jobs")
-    public List<Map<String, Object>> listImportJobs() {
-        RequestActor.current();
-        return imports.listJobs();
-    }
 }

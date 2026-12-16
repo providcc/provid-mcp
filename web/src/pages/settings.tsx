@@ -109,7 +109,7 @@ export function SettingsPage({ user, onLogout }: { user: UserInfo; onLogout: () 
             </div>
           </SectionCard>
 
-          <SectionCard title="关于 Provid MCP" description="统一数据查询、业务动作与文件导入的企业级 MCP 网关。">
+          <SectionCard title="关于 Provid MCP" description="统一数据查询与受控业务动作的企业级 MCP 网关。">
             <div className="flex items-center gap-3">
               <span className="flex size-9 items-center justify-center rounded-lg bg-primary text-primary-foreground">
                 <Waypoints className="size-4.5" />

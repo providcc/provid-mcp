@@ -1,13 +1,8 @@
 package cc.provid.mcp;
 
-import cc.provid.mcp.action.application.AttachmentReader;
-import cc.provid.mcp.platform.Problem;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import org.apache.poi.hssf.usermodel.HSSFWorkbook;
-import org.apache.poi.ss.usermodel.Workbook;
-import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Order;
@@ -16,12 +11,9 @@ import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.TestMethodOrder;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
-import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Primary;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
-import java.io.ByteArrayOutputStream;
 import java.net.CookieManager;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -39,42 +31,6 @@ import static org.junit.jupiter.api.Assertions.*;
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 class UnifiedIntegrationTest {
-    @org.springframework.boot.test.context.TestConfiguration
-    static class FileFixture {
-        @Bean
-        @Primary
-        AttachmentReader fixture() {
-            return new AttachmentReader("files.example.org") {
-                @Override
-                public Attachment read(Map<String, Object> file) {
-                    String url = String.valueOf(file.get("download_url"));
-                    boolean xlsx = url.endsWith(".xlsx") || url.endsWith("/xlsx");
-                    boolean xls = url.endsWith(".xls") || url.endsWith("/xls");
-                    if (xlsx || xls) {
-                        try (Workbook wb = xlsx ? new XSSFWorkbook() : new HSSFWorkbook();
-                             var out = new ByteArrayOutputStream()) {
-                            var sheet = wb.createSheet();
-                            var header = sheet.createRow(0);
-                            header.createCell(0).setCellValue("code");
-                            header.createCell(1).setCellValue("amount");
-                            header.createCell(2).setCellValue("startDate");
-                            var row = sheet.createRow(1);
-                            row.createCell(0).setCellValue("B002");
-                            row.createCell(1).setCellValue(55);
-                            wb.write(out);
-                            return new Attachment(xlsx ? "test.xlsx" : "test.xls", out.toByteArray());
-                        } catch (Exception e) {
-                            throw new AssertionError(e);
-                        }
-                    }
-                    return new Attachment("test.csv",
-                            "code,amount,startDate\nA001,120.5,2026-12-01\nA002,not-a-number,2026-13-40\n,50,2026-12-02\n"
-                                    .getBytes(StandardCharsets.UTF_8));
-                }
-            };
-        }
-    }
-
     private static final String VERIFIER = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
     private static final String FORM = "application/x-www-form-urlencoded";
     private static final String CLIENT = "client_id=provid-mcp-local&resource=http://localhost:8080/mcp";
@@ -110,7 +66,7 @@ class UnifiedIntegrationTest {
     private final HttpClient external = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(10)).build();
 
-    private String testerKey, customFlowId, importTemplateId, importerKey;
+    private String testerKey, customFlowId;
 
     private record Resp(int status, String body) {}
 
@@ -193,12 +149,14 @@ class UnifiedIntegrationTest {
         Resp metaResp = call(admin, "GET", "/api/mcp/meta", null, null, null, null);
         assertEquals(200, metaResp.status());
         JsonNode meta = parse(metaResp);
-        assertEquals(16, meta.path("tools").size());
+        assertEquals(12, meta.path("tools").size());
         Map<String, Integer> domainCounts = new HashMap<>();
         for (JsonNode t : meta.path("tools")) domainCounts.merge(t.path("domain").asText(), 1, Integer::sum);
         assertEquals(7, domainCounts.get("data"));
         assertEquals(5, domainCounts.get("action"));
-        assertEquals(4, domainCounts.get("import"));
+        assertFalse(domainCounts.containsKey("import"));
+        assertEquals(404, call(admin, "GET", "/api/action/imports/templates", null, null, null, null).status());
+        assertEquals(404, call(admin, "GET", "/api/action/imports/jobs", null, null, null, null).status());
         assertEquals("http://localhost:8080/mcp", meta.path("mcpUrl").asText());
         assertTrue(meta.path("oauthEnabled").asBoolean());
 
@@ -269,7 +227,7 @@ class UnifiedIntegrationTest {
 
         // grant flow to tester and issue full scoped key
         Resp grant = call(admin, "PUT", "/api/subjects/tester",
-                Map.of("flows", List.of(Map.of("flowId", customFlowId, "preview", true, "execute", true)), "templates", List.of()),
+                Map.of("flows", List.of(Map.of("flowId", customFlowId, "preview", true, "execute", true))),
                 null, "application/json", null);
         assertEquals(200, grant.status(), grant.body());
         testerKey = createSubjectKey("tester", List.of("mcp:read", "mcp:sql", "mcp:write"));
@@ -278,13 +236,7 @@ class UnifiedIntegrationTest {
                 Map.of("jsonrpc", "2.0", "id", 1, "method", "tools/list", "params", Map.of()),
                 testerKey, "application/json", "application/json, text/event-stream");
         JsonNode tools = parse(list).path("result").path("tools");
-        assertEquals(16, tools.size());
-        JsonNode previewImport = null;
-        for (JsonNode t : tools) if ("preview_import".equals(t.path("name").asText())) previewImport = t;
-        assertNotNull(previewImport);
-        assertEquals("file", previewImport.at("/_meta/openai~1fileParams/0").asText());
-        assertEquals(2, previewImport.at("/inputSchema/properties/file/required").size());
-
+        assertEquals(12, tools.size());
         JsonNode actions = tool(testerKey, "list_actions", Map.of());
         assertTrue(actions.path("ok").asBoolean());
         assertEquals(1, actions.path("count").asInt());
@@ -332,7 +284,7 @@ class UnifiedIntegrationTest {
 
         String bobKey = createSubjectKey("bob", List.of("mcp:read", "mcp:write"));
         call(admin, "PUT", "/api/subjects/bob",
-                Map.of("flows", List.of(Map.of("flowId", customFlowId, "preview", true, "execute", false)), "templates", List.of()),
+                Map.of("flows", List.of(Map.of("flowId", customFlowId, "preview", true, "execute", false))),
                 null, "application/json", null);
         assertEquals("ACTION_DENIED", tool(bobKey, "execute_action", Map.of("action", "test_approve_action",
                 "input", Map.of("requestId", "bob-1", "value", 1), "idempotencyKey", "bob-1")).path("error").asText());
@@ -353,75 +305,9 @@ class UnifiedIntegrationTest {
                 raw, "application/json", "application/json, text/event-stream").status());
     }
 
+
     @Test
     @Order(3)
-    void fileImportViaMcp() throws Exception {
-        Resp createdTpl = call(admin, "POST", "/api/action/imports/templates",
-                Map.of("name", "测试导入模板", "description", "csv test",
-                        "columns", List.of(
-                                Map.of("name", "code", "label", "编码", "required", true, "type", "string"),
-                                Map.of("name", "amount", "label", "金额", "required", true, "type", "number"),
-                                Map.of("name", "startDate", "label", "日期", "required", false, "type", "date"))),
-                null, "application/json", null);
-        assertEquals(200, createdTpl.status(), createdTpl.body());
-        importTemplateId = parse(createdTpl).path("id").asText();
-
-        createSubjectKey("importer", List.of("mcp:read", "mcp:write"));
-        call(admin, "PUT", "/api/subjects/importer",
-                Map.of("flows", List.of(), "templates", List.of(Map.of("templateId", importTemplateId, "preview", true, "commit", true))),
-                null, "application/json", null);
-        Resp keyResp = call(admin, "POST", "/api/keys", Map.of("name", "importer key 2", "subject", "importer",
-                "scopes", List.of("mcp:read", "mcp:write")), null, "application/json", null);
-        importerKey = parse(keyResp).path("key").asText();
-
-        assertEquals(1, tool(importerKey, "list_import_templates", Map.of()).path("templates").size());
-        assertEquals(404, call(admin, "POST", "/api/action/imports/preview", Map.of(), null, "application/json", null).status());
-        assertEquals(404, call(admin, "POST", "/api/action/imports/commit", Map.of(), null, "application/json", null).status());
-
-        var file = Map.of("file_id", "file-1", "download_url", "https://files.example.org/test.csv", "file_name", "test.csv",
-                "mime_type", "text/csv");
-        JsonNode preview = tool(importerKey, "preview_import", Map.of("templateId", importTemplateId, "file", file));
-        assertEquals(3, preview.path("totalRows").asInt(), preview.toString());
-        assertEquals(1, preview.path("validRows").asInt());
-        assertEquals(2, preview.path("errorRows").asInt());
-        assertEquals("A001", preview.path("previewRows").get(0).path("code").asText());
-        String previewId = preview.path("previewId").asText();
-
-        for (String extension : List.of("xls", "xlsx")) {
-            var spreadsheet = Map.of("file_id", "file-2", "download_url", "https://files.example.org/" + extension,
-                    "file_name", "test." + extension, "mime_type", "application/octet-stream");
-            JsonNode parsed = tool(importerKey, "preview_import", Map.of("file", spreadsheet, "templateId", importTemplateId));
-            assertEquals("B002", parsed.at("/previewRows/0/code").asText(), parsed.toString());
-            assertEquals(55, parsed.at("/previewRows/0/amount").asInt());
-        }
-
-        String otherKey = createSubjectKey("other", List.of("mcp:read", "mcp:write"));
-        call(admin, "PUT", "/api/subjects/other",
-                Map.of("templates", List.of(Map.of("templateId", importTemplateId, "preview", true, "commit", true))),
-                null, "application/json", null);
-        otherKey = parse(call(admin, "POST", "/api/keys", Map.of("name", "other key", "subject", "other",
-                "scopes", List.of("mcp:read", "mcp:write")), null, "application/json", null)).path("key").asText();
-
-        assertEquals("CONFIRM_REQUIRED", tool(importerKey, "commit_import",
-                Map.of("previewId", previewId, "confirm", false)).path("error").asText());
-        assertEquals("PREVIEW_EXPIRED", tool(otherKey, "commit_import",
-                Map.of("previewId", previewId, "confirm", true)).path("error").asText());
-        JsonNode job = tool(importerKey, "commit_import", Map.of("previewId", previewId, "confirm", true));
-        assertEquals("COMPLETED", job.path("status").asText(), job.toString());
-        assertEquals(1, job.path("validRows").asInt());
-        assertEquals(2, job.path("errorRows").asInt());
-        assertEquals(job, tool(importerKey, "commit_import", Map.of("previewId", previewId, "confirm", true)));
-        assertEquals(job, tool(importerKey, "get_import_status", Map.of("jobId", job.path("jobId").asText())));
-        assertEquals("JOB_NOT_FOUND", tool(otherKey, "get_import_status",
-                Map.of("jobId", job.path("jobId").asText())).path("error").asText());
-
-        Resp jobs = call(admin, "GET", "/api/action/imports/jobs", null, null, null, null);
-        assertEquals(200, jobs.status());
-        assertTrue(parse(jobs).size() >= 1);
-    }
-
-    @Test
-    @Order(4)
     void oauthDelegationScopesAndRevocation() throws Exception {
         var challenge = external.send(HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/mcp")).GET().build(),
                 HttpResponse.BodyHandlers.ofString());
@@ -445,7 +331,7 @@ class UnifiedIntegrationTest {
         assertEquals("mcp:read", pair.path("scope").asText());
         assertEquals("invalid_grant", exchange(form + VERIFIER).path("error").asText());
         String access = pair.path("access_token").asText();
-        assertEquals(16, mcp(access, "tools/list", Map.of()).path("tools").size());
+        assertEquals(12, mcp(access, "tools/list", Map.of()).path("tools").size());
         assertEquals("INSUFFICIENT_SCOPE", tool(access, "execute_action", Map.of("action", "test_approve_action",
                 "input", Map.of("requestId", "oauth-read", "value", 1), "idempotencyKey", "oauth-read")).path("error").asText());
 
@@ -476,21 +362,13 @@ class UnifiedIntegrationTest {
     }
 
     @Test
-    @Order(5)
-    void auditAndAttachmentOrigin() throws Exception {
+    @Order(4)
+    void auditLogsRecordGovernanceEvents() throws Exception {
         Resp audit = call(admin, "GET", "/api/audit?limit=200", null, null, null, null);
         assertEquals(200, audit.status());
         String body = audit.body();
         assertTrue(body.contains("key.create"));
         assertTrue(body.contains("subject.create"));
         assertTrue(body.contains("execute_action") || body.contains("approve"));
-
-        var reader = new AttachmentReader("files.example.org") {
-            @Override public byte[] download(URI u) { return new byte[] {'P', 'K'}; }
-        };
-        for (String url : List.of("https://other.example.org/file", "http://files.example.org/test",
-                "https://files.example.org:9000/file"))
-            assertThrows(Problem.class, () -> reader.read(Map.of("file_id", "a", "download_url", url)));
-        assertEquals("附件.xlsx", reader.read(Map.of("file_id", "a", "download_url", "https://files.example.org/f")).name());
     }
 }
