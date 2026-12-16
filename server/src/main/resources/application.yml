@@ -1,0 +1,47 @@
+spring:
+  application:
+    name: provid-mcp
+  datasource:
+    url: ${PROVID_MCP_DB_URL:jdbc:sqlite:${PROVID_MCP_DB_PATH:data/provid-mcp.db}}
+    hikari:
+      maximum-pool-size: 4
+      minimum-idle: 1
+      connection-timeout: 10000
+  servlet:
+    multipart:
+      enabled: false
+  jackson:
+    serialization:
+      write-dates-as-timestamps: false
+  main:
+    banner-mode: "off"
+
+server:
+  port: ${PROVID_MCP_PORT:8080}
+  error:
+    include-message: never
+
+provid-mcp:
+  db-path: ${PROVID_MCP_DB_PATH:data/provid-mcp.db}
+  admin-password: ${PROVID_MCP_ADMIN_PASSWORD:}
+  master-key: ${PROVID_MCP_MASTER_KEY:}
+  public-url: ${PROVID_MCP_PUBLIC_URL:http://localhost:8080}
+  client: ${PROVID_MCP_CLIENT:provid-mcp-local}
+  redirect: ${PROVID_MCP_REDIRECT:}
+  client-secret: ${PROVID_MCP_CLIENT_SECRET:}
+  file-hosts: ${PROVID_MCP_FILE_HOSTS:files.oaiusercontent.com}
+  demo: ${PROVID_MCP_DEMO:false}
+  session-hours: 24
+  import-cache-minutes: 30
+  data:
+    query-ms: 20000
+    retention-days: 90
+    sync-ms: 3600000
+    managed-target: ${PROVID_MCP_MANAGED_TARGET:}
+    manager: ${PROVID_MCP_MANAGER:}
+    manager-password: ${PROVID_MCP_MANAGER_PASSWORD:}
+
+logging:
+  level:
+    root: INFO
+    cc.provid.mcp: INFO

@@ -1,0 +1,1108 @@
+{
+  "connections": [
+    {
+      "name": "采购系统（RFC）",
+      "kind": "sap_rfc",
+      "endpoint": "saprfc://sap-gw.example.com:3300/PRD/800",
+      "status": "VERIFIED",
+      "description": "采购订单 BAPI_PO_CREATE1、供应商主数据写回接口（示例配置，需安装 相应的 扩展模块）。",
+      "id": "conn_sap_prod"
+    },
+    {
+      "name": "财务 WebService",
+      "kind": "soap",
+      "endpoint": "https://nc.example.com/uapws/service/VoucherService?wsdl",
+      "status": "UNVERIFIED",
+      "description": "外采老旧财务系统 SOAP 接口，负责凭证生成与应收核销（示例地址）。",
+      "id": "conn_yonyou_soap"
+    },
+    {
+      "name": "车间生产数据库",
+      "kind": "oracle",
+      "endpoint": "oracle://mes_sync@10.8.6.14:1521/MESPROD",
+      "status": "UNVERIFIED",
+      "description": "遗留制造执行系统数据库，定时抽取工单与库存异动（示例地址）。",
+      "id": "conn_oracle_mes"
+    },
+    {
+      "name": "分析数仓（批量导入）",
+      "kind": "doris",
+      "endpoint": "doris://etl_writer@10.8.5.12:9030/analytics",
+      "status": "UNVERIFIED",
+      "description": "清洗后写入数仓，供数据查询服务读取。",
+      "id": "conn_doris"
+    },
+    {
+      "name": "业务中台数据库",
+      "kind": "postgres",
+      "endpoint": "postgres://action_writer@10.8.4.21:5432/biz_core",
+      "status": "UNVERIFIED",
+      "description": "幂等状态表、导入落库与审批回执写入库（示例地址）。",
+      "id": "conn_pg_biz"
+    },
+    {
+      "name": "客户管理接口",
+      "kind": "http",
+      "endpoint": "https://crm.example.com/api/v3",
+      "status": "UNVERIFIED",
+      "description": "客户档案更新接口，支持 PATCH 与回滚。",
+      "id": "conn_crm_http"
+    },
+    {
+      "name": "审批通知",
+      "kind": "im_bot",
+      "endpoint": "https://open.feishu.cn/open-apis/bot/v2/hook/demo-hook",
+      "status": "UNVERIFIED",
+      "description": "高风险写操作审批卡片与补偿失败告警通道。",
+      "id": "conn_feishu"
+    },
+    {
+      "name": "数据查询服务 (只读配套)",
+      "kind": "data_mcp",
+      "endpoint": "https://data.example.com/mcp",
+      "status": "VERIFIED",
+      "description": "数仓与指标只读查询，与本平台写操作/系统集成形成读写闭环。",
+      "id": "conn_data_mcp"
+    }
+  ],
+  "flows": [
+    {
+      "id": "sap-create-po",
+      "status": "PUBLISHED",
+      "createdAt": "2026-11-20T08:00:00Z",
+      "updatedAt": "2026-12-16T02:10:00Z",
+      "dsl": {
+        "version": "1.0",
+        "id": "sap-create-po",
+        "name": "创建采购订单",
+        "description": "查询库存后创建采购订单，支持预演、重复请求去重和超额审批。",
+        "tags": [
+          "RFC",
+          "写回",
+          "MCP 客户端"
+        ],
+        "exposure": {
+          "mcp": {
+            "enabled": true,
+            "toolName": "create_sap_purchase_order",
+            "description": "在 采购系统创建采购订单。支持 dryRun=true 先返回拟写入物料、供应商与金额摘要；金额 >= 50000 时挂起等待人工审批。",
+            "riskTier": "guarded_write",
+            "dryRunSupported": true,
+            "idempotencyKeyExpr": "input.requestId",
+            "auth": "bearer"
+          }
+        },
+        "nodes": [
+          {
+            "id": "entry",
+            "category": "trigger",
+            "kind": "mcp_action",
+            "label": "MCP 入口",
+            "description": "接收来自 MCP 客户端的结构化下单参数。",
+            "position": {
+              "x": 220,
+              "y": 0
+            },
+            "config": {
+              "toolName": "create_sap_purchase_order",
+              "dryRunSupported": true,
+              "idempotencyKeyExpr": "input.requestId",
+              "inputSchema": {
+                "type": "object",
+                "required": [
+                  "requestId",
+                  "vendorCode",
+                  "materialCode",
+                  "qty",
+                  "totalAmount"
+                ],
+                "properties": {
+                  "requestId": {
+                    "type": "string",
+                    "description": "调用方生成的幂等请求号"
+                  },
+                  "vendorCode": {
+                    "type": "string",
+                    "description": "供应商编码（系统自动补齐前导零）"
+                  },
+                  "materialCode": {
+                    "type": "string",
+                    "description": "物料编码"
+                  },
+                  "qty": {
+                    "type": "number",
+                    "description": "采购数量"
+                  },
+                  "totalAmount": {
+                    "type": "number",
+                    "description": "订单总金额（人民币元）"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "id": "map_bapi",
+            "category": "transform",
+            "kind": "mapping",
+            "label": "BAPI 参数映射",
+            "description": "将业务参数转换为 BAPI_PO_CREATE1 所需字段结构。",
+            "position": {
+              "x": 220,
+              "y": 115
+            },
+            "config": {
+              "mappings": {
+                "POHEADER.VENDOR": "{{input.vendorCode}}",
+                "POITEM.QUANTITY": "{{input.qty}}",
+                "meta.requestId": "{{input.requestId}}"
+              }
+            }
+          },
+          {
+            "id": "amount_gate",
+            "category": "control",
+            "kind": "switch",
+            "label": "金额阈值守卫",
+            "description": "超过 5 万元的写操作拦截进入人工审批。",
+            "position": {
+              "x": 220,
+              "y": 230
+            },
+            "config": {
+              "expression": "input.totalAmount >= 50000",
+              "trueLabel": "超额需审批",
+              "falseLabel": "直接写回"
+            }
+          },
+          {
+            "id": "approve",
+            "category": "control",
+            "kind": "approval",
+            "label": "采购主管审批",
+            "description": "在审批中心确认后恢复执行。",
+            "position": {
+              "x": 40,
+              "y": 360
+            },
+            "config": {
+              "connectionId": "conn_feishu",
+              "timeoutSec": 43200,
+              "message": "AI 助手请求创建采购单，金额 {{input.totalAmount}} 元，请确认。"
+            }
+          },
+          {
+            "id": "sap_write",
+            "category": "connector",
+            "kind": "sap_rfc",
+            "label": "调用 BAPI_PO_CREATE1",
+            "description": "执行 采购事务写回并返回生成的采购凭证号。",
+            "position": {
+              "x": 400,
+              "y": 360
+            },
+            "config": {
+              "connectionId": "conn_sap_prod",
+              "functionName": "BAPI_PO_CREATE1"
+            }
+          },
+          {
+            "id": "compensate",
+            "category": "control",
+            "kind": "compensate",
+            "label": "失败标记与告警",
+            "description": "若 BAPI 提交失败或超时，记录待补偿台并通知 ERP 运维。",
+            "position": {
+              "x": 400,
+              "y": 480
+            },
+            "config": {
+              "connectionId": "conn_feishu",
+              "note": "记录失败采购单并通知 ERP 运维"
+            }
+          }
+        ],
+        "edges": [
+          {
+            "id": "e1",
+            "source": "entry",
+            "target": "map_bapi"
+          },
+          {
+            "id": "e2",
+            "source": "map_bapi",
+            "target": "amount_gate"
+          },
+          {
+            "id": "e3",
+            "source": "amount_gate",
+            "target": "approve",
+            "label": "超额需审批"
+          },
+          {
+            "id": "e4",
+            "source": "amount_gate",
+            "target": "sap_write",
+            "label": "直接写回"
+          },
+          {
+            "id": "e5",
+            "source": "approve",
+            "target": "sap_write",
+            "label": "已批准"
+          },
+          {
+            "id": "e6",
+            "source": "sap_write",
+            "target": "compensate",
+            "label": "异常"
+          }
+        ]
+      }
+    },
+    {
+      "id": "yonyou-ar-writeoff",
+      "status": "PUBLISHED",
+      "createdAt": "2026-11-22T08:00:00Z",
+      "updatedAt": "2026-12-15T09:20:00Z",
+      "dsl": {
+        "version": "1.0",
+        "id": "yonyou-ar-writeoff",
+        "name": "应收核销（财务写回）",
+        "description": "接收核销指令，将 JSON 转为 SOAP XML 写入财务凭证并登记流水（强制人工审批）。",
+        "tags": [
+          "SOAP/XML",
+          "财务系统",
+          "强审批"
+        ],
+        "exposure": {
+          "mcp": {
+            "enabled": true,
+            "toolName": "writeoff_nc_receivable",
+            "description": "在财务系统 中对指定客户回款单和发票执行应收核销（强审批拦截）。",
+            "riskTier": "high_risk",
+            "dryRunSupported": true,
+            "idempotencyKeyExpr": "input.paymentNo",
+            "auth": "bearer"
+          }
+        },
+        "nodes": [
+          {
+            "id": "entry",
+            "category": "trigger",
+            "kind": "mcp_action",
+            "label": "MCP 入口",
+            "position": {
+              "x": 220,
+              "y": 0
+            },
+            "config": {
+              "toolName": "writeoff_nc_receivable",
+              "dryRunSupported": true,
+              "inputSchema": {
+                "type": "object",
+                "required": [
+                  "paymentNo",
+                  "customer",
+                  "amount"
+                ],
+                "properties": {
+                  "paymentNo": {
+                    "type": "string",
+                    "description": "银行回款单号"
+                  },
+                  "customer": {
+                    "type": "string",
+                    "description": "客户名称"
+                  },
+                  "amount": {
+                    "type": "number",
+                    "description": "核销金额（元）"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "id": "approve",
+            "category": "control",
+            "kind": "approval",
+            "label": "财务强审批卡点",
+            "position": {
+              "x": 220,
+              "y": 115
+            },
+            "config": {
+              "connectionId": "conn_feishu",
+              "timeoutSec": 86400,
+              "message": "财务系统 应收核销需财务二次确认：回款单 {{input.paymentNo}}，金额 {{input.amount}} 元。"
+            }
+          },
+          {
+            "id": "to_xml",
+            "category": "transform",
+            "kind": "xml_json",
+            "label": "构造 SOAP Envelope",
+            "position": {
+              "x": 220,
+              "y": 230
+            },
+            "config": {
+              "mode": "json_to_xml",
+              "rootTag": "Envelope"
+            }
+          },
+          {
+            "id": "nc_soap",
+            "category": "connector",
+            "kind": "soap",
+            "label": "调用 VoucherService",
+            "position": {
+              "x": 220,
+              "y": 345
+            },
+            "config": {
+              "connectionId": "conn_yonyou_soap",
+              "operation": "createWriteOffVoucher"
+            }
+          },
+          {
+            "id": "log_pg",
+            "category": "connector",
+            "kind": "postgres",
+            "label": "记录核销状态",
+            "position": {
+              "x": 220,
+              "y": 460
+            },
+            "config": {
+              "connectionId": "conn_pg_biz",
+              "sql": "INSERT INTO ar_writeoff_logs (payment_no, amount) VALUES ('{{input.paymentNo}}', '{{input.amount}}')"
+            }
+          }
+        ],
+        "edges": [
+          {
+            "id": "e1",
+            "source": "entry",
+            "target": "approve"
+          },
+          {
+            "id": "e2",
+            "source": "approve",
+            "target": "to_xml",
+            "label": "已批准"
+          },
+          {
+            "id": "e3",
+            "source": "to_xml",
+            "target": "nc_soap"
+          },
+          {
+            "id": "e4",
+            "source": "nc_soap",
+            "target": "log_pg"
+          }
+        ]
+      }
+    },
+    {
+      "id": "mes-to-doris-sync",
+      "status": "PUBLISHED",
+      "createdAt": "2026-11-25T08:00:00Z",
+      "updatedAt": "2026-12-15T18:00:00Z",
+      "dsl": {
+        "version": "1.0",
+        "id": "mes-to-doris-sync",
+        "name": "生产数据增量同步至数仓",
+        "description": "从生产库抽取工单与不良品数据，清洗后写入数仓，供数据查询服务读取。",
+        "tags": [
+          "Oracle",
+          "Doris",
+          "数据查询供数"
+        ],
+        "exposure": {},
+        "nodes": [
+          {
+            "id": "cron",
+            "category": "trigger",
+            "kind": "schedule",
+            "label": "每 30 分钟增量",
+            "position": {
+              "x": 220,
+              "y": 0
+            },
+            "config": {
+              "cron": "*/30 * * * *",
+              "timezone": "Asia/Shanghai"
+            }
+          },
+          {
+            "id": "read_ora",
+            "category": "connector",
+            "kind": "oracle",
+            "label": "抽取生产工单",
+            "position": {
+              "x": 220,
+              "y": 115
+            },
+            "config": {
+              "connectionId": "conn_oracle_mes",
+              "sql": "SELECT WORK_ORDER_NO, QTY FROM MES_WO WHERE UPDATED_AT > :watermark"
+            }
+          },
+          {
+            "id": "map",
+            "category": "transform",
+            "kind": "mapping",
+            "label": "统一口径与脱敏",
+            "position": {
+              "x": 220,
+              "y": 230
+            },
+            "config": {
+              "mappings": {
+                "workOrderNo": "{{input.workOrderNo}}",
+                "qty": "{{input.qty}}"
+              }
+            }
+          },
+          {
+            "id": "write_doris",
+            "category": "connector",
+            "kind": "doris",
+            "label": "写入分析数仓",
+            "position": {
+              "x": 220,
+              "y": 345
+            },
+            "config": {
+              "connectionId": "conn_doris",
+              "table": "dwd_mes_workorder",
+              "batchSize": 5000
+            }
+          }
+        ],
+        "edges": [
+          {
+            "id": "e1",
+            "source": "cron",
+            "target": "read_ora"
+          },
+          {
+            "id": "e2",
+            "source": "read_ora",
+            "target": "map"
+          },
+          {
+            "id": "e3",
+            "source": "map",
+            "target": "write_doris"
+          }
+        ]
+      }
+    },
+    {
+      "id": "crm-erp-customer-sync",
+      "status": "PUBLISHED",
+      "createdAt": "2026-11-28T08:00:00Z",
+      "updatedAt": "2026-12-14T08:00:00Z",
+      "dsl": {
+        "version": "1.0",
+        "id": "crm-erp-customer-sync",
+        "name": "客户档案变更跨系统同步",
+        "description": "CRM 变更客户开票信息后同步写入业务库；若下游失败，通过 Saga 补偿节点自动记录并回滚 CRM 字段。",
+        "tags": [
+          "双写",
+          "Saga补偿",
+          "CRM"
+        ],
+        "exposure": {
+          "mcp": {
+            "enabled": true,
+            "toolName": "update_customer_profile",
+            "description": "同步更新外采 CRM 与业务中台中的客户开票信息（安全写，幂等）。",
+            "riskTier": "safe_write",
+            "dryRunSupported": true,
+            "idempotencyKeyExpr": "input.customerCode + ':' + input.version",
+            "auth": "bearer"
+          }
+        },
+        "nodes": [
+          {
+            "id": "trigger",
+            "category": "trigger",
+            "kind": "mcp_action",
+            "label": "客户变更入口",
+            "position": {
+              "x": 220,
+              "y": 0
+            },
+            "config": {
+              "method": "PUT",
+              "auth": "bearer",
+              "inputSchema": {
+                "type": "object",
+                "required": [
+                  "customerCode",
+                  "taxNo",
+                  "version"
+                ],
+                "properties": {
+                  "customerCode": {
+                    "type": "string",
+                    "description": "CRM 客户编码"
+                  },
+                  "taxNo": {
+                    "type": "string",
+                    "description": "新纳税人识别号"
+                  },
+                  "version": {
+                    "type": "number",
+                    "description": "客户档案版本号"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "id": "upd_crm",
+            "category": "connector",
+            "kind": "http",
+            "label": "更新外采 CRM",
+            "position": {
+              "x": 220,
+              "y": 115
+            },
+            "config": {
+              "connectionId": "conn_crm_http",
+              "method": "PATCH",
+              "path": "/customers/{{input.customerCode}}",
+              "bodyJson": {
+                "taxNo": "{{input.taxNo}}",
+                "version": "{{input.version}}"
+              }
+            }
+          },
+          {
+            "id": "upd_pg",
+            "category": "connector",
+            "kind": "postgres",
+            "label": "写入业务中台",
+            "position": {
+              "x": 220,
+              "y": 230
+            },
+            "config": {
+              "connectionId": "conn_pg_biz",
+              "sql": "UPDATE dim_customers SET tax_no = '{{input.taxNo}}' WHERE customer_code = '{{input.customerCode}}'"
+            }
+          },
+          {
+            "id": "rollback",
+            "category": "control",
+            "kind": "compensate",
+            "label": "Saga 回滚 CRM",
+            "position": {
+              "x": 40,
+              "y": 350
+            },
+            "config": {
+              "connectionId": "conn_crm_http",
+              "method": "PATCH",
+              "path": "/customers/{{input.customerCode}}/restore",
+              "bodyJson": {
+                "restorePreviousTaxNo": true
+              },
+              "note": "业务库写入失败时按变更前快照回滚 CRM 字段"
+            }
+          }
+        ],
+        "edges": [
+          {
+            "id": "e1",
+            "source": "trigger",
+            "target": "upd_crm"
+          },
+          {
+            "id": "e2",
+            "source": "upd_crm",
+            "target": "upd_pg"
+          },
+          {
+            "id": "e3",
+            "source": "upd_pg",
+            "target": "rollback",
+            "label": "失败补偿"
+          }
+        ]
+      }
+    }
+  ],
+  "approvals": [
+    {
+      "id": "apr_9021",
+      "type": "WRITE_APPROVAL",
+      "executionId": "ex_20482",
+      "flowId": "sap-create-po",
+      "flowName": "创建采购订单",
+      "toolName": "create_sap_purchase_order",
+      "clientSource": "MCP",
+      "requester": "wang.lei (采购部)",
+      "riskTier": "guarded_write",
+      "summary": "查询 库存预警后，请求向供应商 V-10086 下达 84,000 元采购单。",
+      "targetSystem": "调用 BAPI_PO_CREATE1 (sap_rfc) · connectionId=conn_sap_prod",
+      "dryRunDiff": {
+        "approvalNode": "采购主管审批",
+        "plannedAction": {
+          "node": "调用 BAPI_PO_CREATE1",
+          "kind": "sap_rfc",
+          "connectionId": "conn_sap_prod",
+          "functionName": "BAPI_PO_CREATE1"
+        },
+        "input": {
+          "requestId": "req_db_9021",
+          "vendorCode": "10086",
+          "materialCode": "MAT-4402",
+          "qty": 120,
+          "totalAmount": 84000
+        },
+        "ruleTriggered": "totalAmount >= 50000"
+      },
+      "status": "PENDING",
+      "createdAt": "2026-12-16T02:02:00Z"
+    },
+    {
+      "id": "apr_9020",
+      "type": "WRITE_APPROVAL",
+      "executionId": "ex_20480",
+      "flowId": "yonyou-ar-writeoff",
+      "flowName": "应收核销（财务写回）",
+      "toolName": "writeoff_nc_receivable",
+      "clientSource": "MCP",
+      "requester": "chen.min (财务部)",
+      "riskTier": "high_risk",
+      "summary": "根据回款明细发起财务系统 应收账款核销，影响金额 128,500 元（强审批拦截）。",
+      "targetSystem": "创建 SOAP Envelope → 调用 VoucherService",
+      "dryRunDiff": {
+        "approvalNode": "财务强审批卡点",
+        "plannedAction": {
+          "node": "调用 VoucherService",
+          "kind": "soap",
+          "connectionId": "conn_yonyou_soap",
+          "operation": "createWriteOffVoucher"
+        },
+        "input": {
+          "paymentNo": "REC-2026-1216-09",
+          "customer": "华东智造集团",
+          "amount": 128500
+        }
+      },
+      "status": "PENDING",
+      "createdAt": "2026-12-16T01:50:00Z"
+    },
+    {
+      "id": "apr_9018",
+      "type": "SAGA_COMPENSATE",
+      "executionId": "ex_20478",
+      "flowId": "crm-erp-customer-sync",
+      "flowName": "客户档案变更跨系统同步",
+      "toolName": "update_customer_profile",
+      "clientSource": "MCP",
+      "requester": "crm",
+      "riskTier": "safe_write",
+      "summary": "CRM 已更新税号，但写入业务中台数据库 时锁冲突超时，等待执行 Saga 回滚。",
+      "targetSystem": "PATCH /customers/C-3092/restore (conn_crm_http)",
+      "dryRunDiff": {
+        "customerCode": "C-3092",
+        "failedStep": "upd_pg (lock_timeout 3000ms)",
+        "restoreSnapshot": {
+          "taxNo": "91310000MA1FL8XX2C"
+        }
+      },
+      "status": "PENDING",
+      "createdAt": "2026-12-16T01:23:00Z"
+    }
+  ],
+  "executions": [
+    {
+      "id": "ex_20482",
+      "flowId": "sap-create-po",
+      "flowName": "创建采购订单",
+      "triggerSource": "MCP",
+      "status": "WAITING_APPROVAL",
+      "dryRun": false,
+      "idempotencyKey": "req_db_9021",
+      "input": {
+        "requestId": "req_db_9021",
+        "vendorCode": "10086",
+        "materialCode": "MAT-4402",
+        "qty": 120,
+        "totalAmount": 84000
+      },
+      "output": {
+        "matched": true,
+        "branch": "超额需审批"
+      },
+      "pendingNodeId": "approve",
+      "durationMs": 42,
+      "createdAt": "2026-12-16T02:02:00Z",
+      "steps": [
+        {
+          "nodeId": "entry",
+          "nodeName": "MCP 入口",
+          "category": "trigger",
+          "status": "success",
+          "durationMs": 4,
+          "output": {
+            "requestId": "req_db_9021",
+            "vendorCode": "10086",
+            "materialCode": "MAT-4402",
+            "qty": 120,
+            "totalAmount": 84000
+          }
+        },
+        {
+          "nodeId": "map_bapi",
+          "nodeName": "BAPI 参数映射",
+          "category": "transform",
+          "status": "success",
+          "durationMs": 11,
+          "output": {
+            "POHEADER.VENDOR": "10086",
+            "POITEM.QUANTITY": 120,
+            "meta.requestId": "req_db_9021"
+          }
+        },
+        {
+          "nodeId": "amount_gate",
+          "nodeName": "金额阈值守卫",
+          "category": "control",
+          "status": "success",
+          "durationMs": 3,
+          "output": {
+            "matched": true,
+            "branch": "超额需审批"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ex_20481",
+      "flowId": "sap-create-po",
+      "flowName": "创建采购订单",
+      "triggerSource": "MCP",
+      "status": "SUCCESS",
+      "dryRun": false,
+      "idempotencyKey": "req_db_8841",
+      "input": {
+        "requestId": "req_db_8841",
+        "vendorCode": "10086",
+        "materialCode": "MAT-4402",
+        "qty": 40,
+        "totalAmount": 28000
+      },
+      "output": {
+        "dryRun": true,
+        "skipped": true,
+        "kind": "sap_rfc",
+        "node": "调用 BAPI_PO_CREATE1"
+      },
+      "durationMs": 435,
+      "createdAt": "2026-12-16T01:48:00Z",
+      "finishedAt": "2026-12-16T01:48:01Z",
+      "steps": [
+        {
+          "nodeId": "entry",
+          "nodeName": "MCP 入口",
+          "category": "trigger",
+          "status": "success",
+          "durationMs": 5,
+          "output": {
+            "requestId": "req_db_8841",
+            "totalAmount": 28000
+          }
+        },
+        {
+          "nodeId": "map_bapi",
+          "nodeName": "BAPI 参数映射",
+          "category": "transform",
+          "status": "success",
+          "durationMs": 12,
+          "output": {
+            "POHEADER.VENDOR": "10086",
+            "POITEM.QUANTITY": 40
+          }
+        },
+        {
+          "nodeId": "amount_gate",
+          "nodeName": "金额阈值守卫",
+          "category": "control",
+          "status": "success",
+          "durationMs": 3,
+          "output": {
+            "matched": false,
+            "branch": "直接写回"
+          }
+        },
+        {
+          "nodeId": "sap_write",
+          "nodeName": "调用 BAPI_PO_CREATE1",
+          "category": "connector",
+          "status": "success",
+          "durationMs": 412,
+          "output": {
+            "dryRun": true,
+            "skipped": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ex_20480",
+      "flowId": "yonyou-ar-writeoff",
+      "flowName": "应收核销（财务写回）",
+      "triggerSource": "MCP",
+      "status": "WAITING_APPROVAL",
+      "dryRun": false,
+      "idempotencyKey": "REC-2026-1216-09",
+      "input": {
+        "paymentNo": "REC-2026-1216-09",
+        "customer": "华东智造集团",
+        "amount": 128500
+      },
+      "output": {
+        "paymentNo": "REC-2026-1216-09"
+      },
+      "pendingNodeId": "approve",
+      "durationMs": 28,
+      "createdAt": "2026-12-16T01:50:00Z",
+      "steps": [
+        {
+          "nodeId": "entry",
+          "nodeName": "MCP 入口",
+          "category": "trigger",
+          "status": "success",
+          "durationMs": 5,
+          "output": {
+            "paymentNo": "REC-2026-1216-09",
+            "amount": 128500
+          }
+        }
+      ]
+    },
+    {
+      "id": "ex_20479",
+      "flowId": "mes-to-doris-sync",
+      "flowName": "生产数据增量同步至数仓",
+      "triggerSource": "Cron",
+      "status": "SUCCESS",
+      "dryRun": true,
+      "input": {},
+      "output": {
+        "dryRun": true,
+        "skipped": true,
+        "kind": "doris"
+      },
+      "durationMs": 6150,
+      "createdAt": "2026-12-16T01:30:00Z",
+      "finishedAt": "2026-12-16T01:30:06Z",
+      "steps": [
+        {
+          "nodeId": "cron",
+          "nodeName": "每 30 分钟增量",
+          "category": "trigger",
+          "status": "success",
+          "durationMs": 2,
+          "output": {
+            "scheduledAt": "2026-12-16T01:30:00Z"
+          }
+        },
+        {
+          "nodeId": "read_ora",
+          "nodeName": "抽取生产工单",
+          "category": "connector",
+          "status": "success",
+          "durationMs": 4210,
+          "output": {
+            "dryRun": true,
+            "skipped": true
+          }
+        },
+        {
+          "nodeId": "map",
+          "nodeName": "统一口径与脱敏",
+          "category": "transform",
+          "status": "success",
+          "durationMs": 98,
+          "output": {
+            "workOrderNo": null,
+            "qty": null
+          }
+        },
+        {
+          "nodeId": "write_doris",
+          "nodeName": "写入分析数仓",
+          "category": "connector",
+          "status": "success",
+          "durationMs": 1840,
+          "output": {
+            "dryRun": true,
+            "skipped": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ex_20478",
+      "flowId": "crm-erp-customer-sync",
+      "flowName": "客户档案变更跨系统同步",
+      "triggerSource": "MCP",
+      "status": "FAILED",
+      "dryRun": false,
+      "idempotencyKey": "C-3092:v4",
+      "input": {
+        "customerCode": "C-3092",
+        "taxNo": "91310000MA1FL9YY3D",
+        "version": 4
+      },
+      "durationMs": 3290,
+      "error": "lock_timeout (3000ms) on table dim_customers",
+      "createdAt": "2026-12-16T01:23:00Z",
+      "finishedAt": "2026-12-16T01:23:03Z",
+      "steps": [
+        {
+          "nodeId": "trigger",
+          "nodeName": "客户变更入口",
+          "category": "trigger",
+          "status": "success",
+          "durationMs": 6,
+          "output": {
+            "customerCode": "C-3092",
+            "taxNo": "91310000MA1FL9YY3D"
+          }
+        },
+        {
+          "nodeId": "upd_crm",
+          "nodeName": "更新外采 CRM",
+          "category": "connector",
+          "status": "success",
+          "durationMs": 280,
+          "output": {
+            "status": 200
+          }
+        },
+        {
+          "nodeId": "upd_pg",
+          "nodeName": "写入业务中台",
+          "category": "connector",
+          "status": "failed",
+          "durationMs": 3004,
+          "output": null,
+          "error": "lock_timeout (3000ms) on table dim_customers"
+        }
+      ]
+    },
+    {
+      "id": "ex_20477",
+      "flowId": "crm-erp-customer-sync",
+      "flowName": "客户档案变更跨系统同步",
+      "triggerSource": "MCP",
+      "status": "SUCCESS",
+      "dryRun": false,
+      "idempotencyKey": "C-1024:v2",
+      "input": {
+        "customerCode": "C-1024",
+        "taxNo": "91310000MA1FL8XX2C",
+        "version": 2
+      },
+      "output": {
+        "dryRun": true,
+        "skipped": true
+      },
+      "durationMs": 312,
+      "createdAt": "2026-12-15T22:00:00Z",
+      "finishedAt": "2026-12-15T22:00:01Z",
+      "steps": [
+        {
+          "nodeId": "trigger",
+          "nodeName": "客户变更入口",
+          "category": "trigger",
+          "status": "success",
+          "durationMs": 4,
+          "output": {
+            "customerCode": "C-1024"
+          }
+        },
+        {
+          "nodeId": "upd_crm",
+          "nodeName": "更新外采 CRM",
+          "category": "connector",
+          "status": "success",
+          "durationMs": 260,
+          "output": {
+            "dryRun": true,
+            "skipped": true
+          }
+        },
+        {
+          "nodeId": "upd_pg",
+          "nodeName": "写入业务中台",
+          "category": "connector",
+          "status": "success",
+          "durationMs": 48,
+          "output": {
+            "dryRun": true,
+            "skipped": true
+          }
+        }
+      ]
+    }
+  ],
+  "importTemplates": [
+    {
+      "id": "tpl_supplier_master",
+      "name": "供应商主数据导入",
+      "description": "批量导入供应商档案（编码、名称、税号、银行账号、信用额度），校验后落入平台导入批次。",
+      "createdAt": "2026-12-01T08:00:00Z",
+      "columns": [
+        {
+          "name": "supplierCode",
+          "label": "供应商编码",
+          "required": true,
+          "type": "string"
+        },
+        {
+          "name": "supplierName",
+          "label": "供应商名称",
+          "required": true,
+          "type": "string"
+        },
+        {
+          "name": "taxNo",
+          "label": "纳税人识别号",
+          "required": false,
+          "type": "string"
+        },
+        {
+          "name": "bankAccount",
+          "label": "银行账号",
+          "required": true,
+          "type": "string"
+        },
+        {
+          "name": "createdDate",
+          "label": "合作起始日期",
+          "required": false,
+          "type": "date"
+        },
+        {
+          "name": "creditLimit",
+          "label": "信用额度(元)",
+          "required": false,
+          "type": "number"
+        }
+      ]
+    }
+  ]
+}

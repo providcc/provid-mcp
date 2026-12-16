@@ -1,0 +1,7 @@
+Provid MCP
+Copyright 2026 Provid MCP contributors
+
+Third-party components retain their respective licenses and copyright notices.
+Web console production dependency notices are bundled in THIRD-PARTY.txt inside
+the static resources and JAR. JVM dependency inventory and license declarations
+can be generated with deploy/notices.py against a built JAR.

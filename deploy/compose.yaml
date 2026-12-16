@@ -1,0 +1,27 @@
+services:
+  provid-mcp:
+    image: ${PROVID_MCP_IMAGE:-provid-mcp:local}
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      PROVID_MCP_MASTER_KEY: "${PROVID_MCP_MASTER_KEY:?set PROVID_MCP_MASTER_KEY (>= 32 characters)}"
+      PROVID_MCP_ADMIN_PASSWORD: "${PROVID_MCP_ADMIN_PASSWORD:?set PROVID_MCP_ADMIN_PASSWORD (>= 12 characters)}"
+      PROVID_MCP_PUBLIC_URL: "${PROVID_MCP_PUBLIC_URL:-http://localhost:8080}"
+      PROVID_MCP_CLIENT: "${PROVID_MCP_CLIENT:-provid-mcp-local}"
+      PROVID_MCP_REDIRECT: "${PROVID_MCP_REDIRECT:-}"
+      PROVID_MCP_CLIENT_SECRET: "${PROVID_MCP_CLIENT_SECRET:-}"
+      PROVID_MCP_FILE_HOSTS: "${PROVID_MCP_FILE_HOSTS:-files.oaiusercontent.com}"
+      PROVID_MCP_DEMO: "${PROVID_MCP_DEMO:-false}"
+      PROVID_MCP_DB_PATH: /app/data/provid-mcp.db
+      PROVID_MCP_MANAGED_TARGET: "${PROVID_MCP_MANAGED_TARGET:-}"
+      PROVID_MCP_MANAGER: "${PROVID_MCP_MANAGER:-}"
+      PROVID_MCP_MANAGER_PASSWORD: "${PROVID_MCP_MANAGER_PASSWORD:-}"
+    volumes:
+      - provid_mcp_data:/app/data
+    restart: unless-stopped
+
+volumes:
+  provid_mcp_data:

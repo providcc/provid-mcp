@@ -1,0 +1,14 @@
+FROM eclipse-temurin:21-jre
+LABEL org.opencontainers.image.title="Provid MCP" \
+      org.opencontainers.image.source="https://github.com/providcc/provid-mcp" \
+      org.opencontainers.image.licenses="Apache-2.0"
+WORKDIR /app
+RUN useradd --system --home /app providmcp && mkdir -p /app/data && chown -R providmcp /app
+COPY server/target/provid-mcp-*.jar /app/provid-mcp.jar
+COPY LICENSE NOTICE /app/
+USER providmcp
+ENV PROVID_MCP_PORT=8080 \
+    PROVID_MCP_DB_PATH=/app/data/provid-mcp.db
+EXPOSE 8080
+VOLUME ["/app/data"]
+ENTRYPOINT ["java", "-jar", "/app/provid-mcp.jar"]

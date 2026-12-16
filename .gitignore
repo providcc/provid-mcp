@@ -1,0 +1,17 @@
+target/
+node_modules/
+dist/
+/data/
+*.log
+*.db
+*.db-*
+*.pem
+*.key
+*.enc
+.env
+.env.local
+.DS_Store
+.idea/
+.vscode/
+test-results/
+playwright-report/

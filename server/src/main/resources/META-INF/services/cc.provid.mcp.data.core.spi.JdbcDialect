@@ -1,0 +1,3 @@
+cc.provid.mcp.data.infra.warehouse.postgres.PostgresDialect
+cc.provid.mcp.data.infra.warehouse.mysql.MysqlDialect
+cc.provid.mcp.data.infra.warehouse.doris.DorisDialect
